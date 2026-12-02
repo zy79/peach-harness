@@ -359,6 +359,98 @@ Web 界面需要支持以下功能：
 - 保持项目轻量，避免不必要的框架依赖。
 - 具备充分的自动化测试和使用文档。
 
+## 19. 开源项目参考与技术借鉴（Open-Source References and Technical Research）
+
+PEACH 应作为独立项目从头开发。系统设计和实现应充分研究现有开源项目中成熟的功能、设计理念和实现方式，以降低开发成本、减少重复开发，并提高系统的可靠性和可维护性。
+
+### 19.1 参考项目（Reference Projects）
+
+| Project | Repository | Areas of Interest |
+|---|---|---|
+| ralphex | https://github.com/umputun/ralphex | Markdown Plan 解析、逐步执行、自动 Review/Fix Loop、执行进度管理 |
+| TAKT | https://github.com/nrslib/takt | Workflow 编排、状态机、Agent 角色配置、Session 策略、循环收敛检测 |
+| crew | https://github.com/dichovsky/crew | 多 Harness 集成、CLI 进程管理、tmux、Agent 协作、任务状态管理 |
+| agent-dashboard | https://github.com/dustinblack/agent-dashboard | Python 后端、TypeScript 前端、Web Terminal、实时监控、Session 管理 |
+| Ralph Workflow | https://github.com/Ralph-Workflow/Ralph-Workflow | Agent Fallback、Workflow Recovery、Review Gate、自动重试 |
+| Agent Arena | https://github.com/Jackallink/agent-arena | 多 Agent 交叉审查、迭代修复、独立 Terminal、人工审批 |
+
+上述项目及其参考方向为初始研究对象，具体功能、实现成熟度和适用性需要在技术可行性审查和系统设计阶段进一步验证。
+
+### 19.2 研究要求（Research Requirements）
+
+- 在系统设计前研究相关开源项目的实际源代码、技术文档、配置方式和自动化测试，而不仅仅依赖 README 或项目描述。
+- 验证各参考项目的真实性、功能完整性、技术成熟度、维护状态和开源许可证。
+- 区分已经实现并可验证的功能、实验性功能、计划中的功能以及未经验证的功能声明。
+- 识别与 PEACH 需求直接相关的模块、组件、设计模式和实现机制。
+- 分析现有实现的优势、局限性、可靠性、性能和维护成本。
+- 研究参考项目如何处理异常情况、执行中断、Session 恢复、并发冲突及人工介入。
+- 研究参考项目的已知问题和失败案例，避免重复引入已经发现的设计缺陷。
+- 不局限于上述项目，应主动寻找其他具有相关功能或更成熟实现的开源项目。
+- 对重要的技术判断提供可追溯的证据，包括源代码路径、版本、官方文档和相关 Issue。
+
+### 19.3 重点研究领域（Areas of Investigation）
+
+重点研究以下与 PEACH 核心需求相关的功能：
+
+- Markdown Implementation Plan Parsing and Task Management
+- Multi-Harness Integration and Adapter Abstraction
+- Model and Thinking Level Configuration
+- Deterministic Workflow Orchestration
+- Independent Cross-Agent Code Review
+- Iterative Implementation and Review/Fix Loops
+- Review Convergence and Loop Termination
+- Agent Session Lifecycle Management
+- Cross-Session and Cross-Harness Context Handover
+- Human-in-the-Loop and Approval Gates
+- Agent Fallback and Error Recovery
+- Persistent Execution State and Resumable Workflows
+- CLI Process Management and Terminal Integration
+- Real-Time Event Streaming and Observability
+- Web Dashboard and Interactive Terminal
+- Multi-Project Execution and Workspace Isolation
+- Security and Permission Boundaries
+- Usage, Quota and Cost Monitoring
+
+### 19.4 技术借鉴与复用原则（Reuse Principles）
+
+- PEACH 应保持独立的项目定位和代码库，不以 Fork 某个现有项目作为开发前提。
+- 优先借鉴经过实践验证的设计理念、实现机制和成熟组件，避免不必要的重复开发。
+- 允许在满足开源许可证要求的前提下复用相关代码、模块或组件。
+- 不要求沿用任何参考项目的整体架构、技术栈、数据结构或工作流程。
+- 不应为了复用现有项目而引入不必要的框架、依赖或功能。
+- 不应为了适应参考项目的限制而擅自削弱、删除或改变 PEACH 的核心需求。
+- 所有引入的第三方组件应具有明确的用途、合理的维护成本和可接受的安全风险。
+- 在存在多个可行实现方式时，应根据 PEACH 的实际需求、可靠性、复杂度和长期可维护性进行比较。
+- 对于没有成熟参考实现的功能，允许独立设计和实现。
+
+### 19.5 开源许可证与知识产权（Licensing and Intellectual Property）
+
+- 在复用任何第三方源代码或组件前，必须验证其开源许可证。
+- 确保第三方代码及依赖的许可证与 PEACH 最终选择的开源许可证兼容。
+- 遵守相关许可证规定的版权声明、署名、源代码公开及其他义务。
+- 明确区分设计理念借鉴、独立实现、代码复用和第三方依赖。
+- 不允许未经授权复制或使用不符合许可证要求的代码。
+- 保留必要的第三方版权声明及来源记录。
+
+### 19.6 研究成果与可追溯性（Research Deliverables and Traceability）
+
+技术研究成果应形成可追溯的项目文档，至少包括：
+
+- 参考项目名称、Repository URL、研究版本和研究日期。
+- 项目的主要功能、技术栈、维护状态和许可证。
+- 与 PEACH Requirements 的对应关系。
+- 已验证的相关功能及其实现位置。
+- 值得借鉴的设计理念和实现机制。
+- 已知限制、风险和维护成本。
+- 建议复用、独立实现或不采用的功能及其理由。
+- 尚未验证的技术假设及需要进一步验证的问题。
+
+研究成果应作为 Technical Feasibility Review、System Design
+和 Implementation Planning 的输入。
+
+最终技术决策必须以 PEACH 自身的 Requirements 为依据，
+而不是由任何单一参考项目的现有架构决定。
+
 ---
 
 ## 项目的一句话定义
