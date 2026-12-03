@@ -42,28 +42,46 @@ Sources: [Requirements](PROJECT_REQUIREMENTS.md),
 - V-01, V-05, and V-06 are recorded PASS. The independent blocker-closure
   review returned evidence PASS and READY FOR SYSTEM DESIGN, within its
   recorded evidence scope.
-- The primary system-design draft is ready for separate independent review.
-  Its production contracts and later validation gates are documented in the
-  draft.
+- Independent system-design review returned design quality PASS and
+  READY FOR IMPLEMENTATION PLANNING, with no new design finding. The current
+  design matches the reviewed SHA-256 recorded in that report.
 
 Sources: [Feasibility review history](FEASIBILITY_INDEPENDENT_REVIEW.md),
 [Requirements review](REQUIREMENTS_INDEPENDENT_REVIEW.md),
 [Blocker-closure review](PRE_DESIGN_BLOCKER_INDEPENDENT_REVIEW_20261203.md),
 [Validation results](TECHNICAL_VALIDATION_RESULTS.md),
 [Readiness assessment](SYSTEM_DESIGN_READINESS.md),
-[System design draft](SYSTEM_DESIGN_20261203.md).
+[System design](SYSTEM_DESIGN_20261203.md),
+[Independent design review](SYSTEM_DESIGN_INDEPENDENT_REVIEW_20261203.md).
 
 ## Next Action and Remaining Gates
 
-Next, authorize a separate agent to perform the independent system-design
-review using the [reviewer prompt](SYSTEM_DESIGN_20261203.md#prompt-for-the-independent-system-design-reviewer).
-That review will assess readiness for implementation planning.
+Next, obtain authorization for a primary planning agent to create
+`docs/IMPLEMENTATION_PLAN_20261203.md` from the approved requirements,
+reviewed design and validation gates. Define ordered steps, dependencies,
+deliverables, required checks and acceptance criteria, with V-11 dummy
+acceptance before V-12 self-hosting. Prepare that plan for independent review
+and owner confirmation before execution. Implementation planning remains
+the next task awaiting authorization.
+
+The owner's planning instruction on 2026-12-03 requires an explicit
+self-iteration milestone. The plan must name the exact completed step after
+which PEACH can first execute its own plan, the first self-hosted step, and
+the later steps eligible for continued self-hosted development. Place this
+at the earliest point supported by its dependencies and qualification.
+Specify V-11 and the applicable production controls and project approvals
+as entry conditions, V-12 as the first self-hosting acceptance, and the
+separate conditions for unattended use. Include a handoff table of step IDs,
+execution method, evidence and remaining gates. Define how a pinned accepted
+runner operates on a separate candidate worktree, when an accepted candidate
+may become the next runner, and how failure recovery preserves workspace,
+state and evidence. Pending UI and 1.0 features retain their own gates.
 
 The owner selected Copilot's native sandbox. V-05 passed for the tested
 configuration. PBD-02 remains open for production launch and resume,
 including the user-level rule lifecycle, inherited approvals, saved trust
-and fail-closed behavior. PBD-01's approved blob is in commit `3aa40f4`
-and awaits independent verification.
+and fail-closed behavior. The independent design review verified PBD-01
+closed against commit `3aa40f4` and the approved requirements blob.
 
 Obtain separate authorization if a proposed live request requires it. If a
 role or profile must change, present the evidence and applicable A-02 decision
@@ -77,7 +95,8 @@ DC-01 native history settings and B-04 release placement remain pending.
 
 Sources: [Validation plan](TECHNICAL_VALIDATION_PLAN.md),
 [Validation results](TECHNICAL_VALIDATION_RESULTS.md),
-[Owner decisions](HUMAN_DECISIONS.md).
+[Owner decisions](HUMAN_DECISIONS.md),
+[Independent design review](SYSTEM_DESIGN_INDEPENDENT_REVIEW_20261203.md).
 
 ## Document Index
 
@@ -93,11 +112,14 @@ Sources: [Validation plan](TECHNICAL_VALIDATION_PLAN.md),
 - `TECHNICAL_VALIDATION_RESULTS.md`: recorded experiments and limits.
 - `SYSTEM_DESIGN_READINESS.md`: current readiness assessment.
 - `SYSTEM_DESIGN_20261203.md`: primary system-design draft and independent review prompt.
+- `SYSTEM_DESIGN_INDEPENDENT_REVIEW_20261203.md`: design PASS, planning readiness and finding dispositions.
 - `../tests/fixtures/closed_loop_dummy_project/`: future end-to-end fixture.
 
-The approved requirements govern the feasibility report. The IR-01/RR-01
-wording and RIR-03 README references were corrected and await independent
-verification. [Finding status](SYSTEM_DESIGN_20261203.md#findings-and-open-validation).
+The approved requirements govern the feasibility report. The independent
+design review verified the IR-01 substantive resolution, RR-01 documentary
+and policy correction, and RIR-03 documentary correction. V-04 behavior,
+B-03 history fields and DC-01 native history remain subject to their gates.
+[Finding dispositions](SYSTEM_DESIGN_INDEPENDENT_REVIEW_20261203.md#documentary-findings).
 
 ## Working Conventions
 

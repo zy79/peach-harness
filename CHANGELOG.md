@@ -2,6 +2,21 @@
 
 ## 2026-12-03
 
+- `docs/IMPLEMENTATION_PLAN_INDEPENDENT_REVIEW_20261203.md` — Independently reviewed the implementation-plan snapshot, execution slices, dependency graph, bootstrap and self-hosting cutoffs, promotion recovery, qualification gates, and owner-confirmation readiness.
+- `CHANGELOG.md` — Recorded the independent implementation-plan review and its changelog entry.
+
+- `docs/IMPLEMENTATION_PLAN_20261203.md` — Divided larger milestones into bounded execution steps for individual GPT-6 Luna sessions. Specified the input brief, cumulative checks, and evidence handoff for each slice.
+- `CHANGELOG.md` — Recorded the implementation plan's session-sized breakdown.
+
+- `docs/IMPLEMENTATION_PLAN_20261203.md` — Set the qualified bootstrap cutoff, the first supervised self-hosted step, and PEACH execution through final acceptance. Defined runner promotion, recovery, and the independent review handoff.
+- `CHANGELOG.md` — Recorded the implementation plan.
+
+- `docs/PROJECT_CONTEXT.md` — Recorded the owner's requirement for exact self-hosting step boundaries and a planning handoff covering entry evidence, continued self-iteration and runner promotion/recovery.
+- `CHANGELOG.md` — Recorded the self-iteration planning clarification.
+
+- `docs/PROJECT_CONTEXT.md` — Recorded the verified design-review PASS, planning readiness, finding dispositions and next planning handoff.
+- `CHANGELOG.md` — Recorded the post-design-review context update.
+
 - `docs/SYSTEM_DESIGN_INDEPENDENT_REVIEW_20261203.md` — Independently reviewed the A-03 system design, baseline persistence, staged gates, recovery contracts and implementation-planning readiness.
 - `CHANGELOG.md` — Recorded the independent system-design review and its changelog entry.
 - `docs/SYSTEM_DESIGN_20261203.md` — Designed the A-03 baseline workflow, evidence and recovery contracts, qualification gates, and independent review handoff.
