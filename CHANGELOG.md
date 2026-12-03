@@ -1,5 +1,112 @@
 # Changelog
 
+## 2026-12-03
+
+- `docs/FEASIBILITY_REVIEW.md` — Corrected the IR-01 acceptance wording and clarified the RR-01 raw-log history boundary while retaining pending history decisions.
+- `README.md` — Corrected the requirements link and added Agent Arena to the research references for RIR-03.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Recorded the documentary corrections and retained B-03 and DC-01 for owner decision.
+- `docs/PROJECT_CONTEXT.md` — Updated the handover to reflect the IR-01 and RR-01 wording corrections.
+- `CHANGELOG.md` — Recorded the IR-01, RR-01 and RIR-03 corrections.
+- `docs/PROJECT_REQUIREMENTS.md` — Persisted the approved, unchanged requirements blob in commit `3aa40f4` for PBD-01.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Recorded the PBD-01 baseline commit and pending independent verification.
+- `docs/PROJECT_CONTEXT.md` — Recorded the PBD-01 baseline commit and pending independent verification.
+- `CHANGELOG.md` — Recorded the baseline persistence.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Recorded the independent blocker-closure verdict and the remaining PBD-01 and PBD-02 obligations.
+- `docs/PROJECT_CONTEXT.md` — Updated the handover for V-05 PASS, independent design readiness, and the outstanding findings.
+- `CHANGELOG.md` — Recorded the readiness and context updates.
+- `docs/PRE_DESIGN_BLOCKER_INDEPENDENT_REVIEW_20261203.md` — Added the independent pre-design blocker closure review with PASS evidence verdict and READY FOR SYSTEM DESIGN readiness verdict.
+- `CHANGELOG.md` — Recorded the 20261203 independent blocker closure review.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Closed V-05 as PASS after trusted-folder initial/resume probes confirmed native-sandbox protection with maximum enabled tools.
+- `docs/TECHNICAL_VALIDATION_PLAN.md` — Marked V-05 PASS and removed it from the system-design blocker list.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Recorded all pre-design technical gates as passed and queued independent readiness reassessment.
+- `docs/HUMAN_DECISIONS.md` — Recorded the native-sandbox-first decision and updated the design-gate evidence.
+- `CHANGELOG.md` — Recorded V-05 closure and the independent readiness reassessment handoff.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Added actual-repository Copilot native-sandbox evidence, project-policy scope, and initial/resume results.
+- `docs/TECHNICAL_VALIDATION_PLAN.md` — Recorded the Owner's native-sandbox-first decision, user-level policy requirement, and remaining production-role evidence.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Updated V-05 with the validated native boundary and remaining user-level policy lifecycle checks.
+- `docs/HUMAN_DECISIONS.md` — Recorded the Owner's native-sandbox-first path decision with outer Bubblewrap as fallback.
+- `CHANGELOG.md` — Recorded the V-05 native-sandbox repository-path probe.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Recorded the selected outer Bubblewrap path's nested namespace failure and the unverified Copilot login-state boundary for outer-only runs.
+- `docs/TECHNICAL_VALIDATION_PLAN.md` — Updated V-05 with the isolation-path decision now required.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Updated the V-05 blocker to require an Owner-selected viable isolation path before production-role checks.
+- `CHANGELOG.md` — Recorded the V-05 outer Bubblewrap combination finding.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Added Copilot sandbox resume evidence and an actual-repository startup check; clarified the remaining saved-trust and production-launcher gap.
+- `docs/TECHNICAL_VALIDATION_PLAN.md` — Updated V-05 for native sandbox resume evidence.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Updated the remaining V-05 production-launcher blocker.
+- `CHANGELOG.md` — Recorded the V-05 resume and actual-repository checks.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Recorded successful native Copilot sandbox checks for protected paths, subprocesses, scratch writes, and file-edit denials; documented remaining production-role evidence.
+- `docs/TECHNICAL_VALIDATION_PLAN.md` — Updated V-05 with the native sandbox results and remaining role-specific checks.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Updated V-05 evidence and remaining blockers after the native sandbox test.
+- `CHANGELOG.md` — Recorded the V-05 native sandbox verification.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Completed V-06 with a persistent Ubuntu guest reboot/power-cycle probe and documented its remaining scope limits.
+- `docs/TECHNICAL_VALIDATION_PLAN.md` — Marked V-06 PASS with links to the process and guest-reboot evidence.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Resolved V-06 and recorded V-05 as the remaining pre-design technical blocker.
+- `CHANGELOG.md` — Recorded V-06 completion.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Recorded the installed QEMU/libvirt versions and the remaining KVM device and privilege blocker for V-06.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Updated the V-06 environment prerequisite.
+- `CHANGELOG.md` — Recorded the post-installation V-06 check.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Recorded the V-06 probe rerun and the absence of local disposable VM capability for a real reboot test.
+- `docs/TECHNICAL_VALIDATION_PLAN.md` — Updated V-06 with the rerun and its disposable host requirement.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Documented the remaining V-06 environment blocker.
+- `CHANGELOG.md` — Recorded the V-06 continuation.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Added the Copilot Bash write-denial test under the external read-only Bubblewrap boundary and documented the native shell runner limitation.
+- `docs/TECHNICAL_VALIDATION_PLAN.md` — Updated V-05 to include the Bash probe.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Updated the V-05 remaining evidence.
+- `CHANGELOG.md` — Recorded the Bash boundary test.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Added the live Copilot Reviewer file-tool test, protected-path denials, allowed scratch write, and unavailable shell runner evidence.
+- `docs/TECHNICAL_VALIDATION_PLAN.md` — Updated V-05 with the live tool test status and shell runner limitation.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Updated V-05 partial resolution and remaining boundary checks.
+- `CHANGELOG.md` — Recorded the live V-05 test.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Recorded the authenticated Copilot model, reasoning setting, subscription preflight, and successful synthetic request.
+- `docs/TECHNICAL_VALIDATION_PLAN.md` — Updated V-01 to PASS.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Closed V-01 and retained the other design gates.
+- `docs/HUMAN_DECISIONS.md` — Updated the status of the authorized V-01 requests.
+- `CHANGELOG.md` — Recorded the Copilot validation.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Recorded the Copilot authentication preflight retry after the owner's login.
+- `CHANGELOG.md` — Recorded the Copilot preflight retry.
+- `docs/HUMAN_DECISIONS.md` — Recorded the owner's confirmation of the Copilot validation model.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Recorded the Copilot ACP authentication preflight and its isolation limitation.
+- `docs/TECHNICAL_VALIDATION_PLAN.md` — Updated the V-01 validation status.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Updated the remaining V-01 blocker.
+- `CHANGELOG.md` — Recorded the Copilot validation update.
+- `docs/HUMAN_DECISIONS.md` — Recorded the model condition for the authorized V-01 sample.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Recorded the completed Codex GPT-6 Luna subscription test and remaining Copilot evidence.
+- `docs/TECHNICAL_VALIDATION_PLAN.md` — Updated the V-01 execution status.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Updated V-01 to partially resolved.
+- `CHANGELOG.md` — Recorded the V-01 Codex validation updates.
+- `docs/HUMAN_DECISIONS.md` — Recorded the owner's A-03 approval of the complete, hash-pinned requirements baseline.
+- `docs/REQUIREMENTS_CHANGE_LOG.md` — Recorded the approved baseline and the trigger for the remaining A-02 decision.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Closed A-03 and recorded the three open pre-design validation gates.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Updated the requirements approval status and remaining actions.
+- `CHANGELOG.md` — Recorded the A-03 approval updates.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Recorded pre-design results for V-01, V-05, and V-06, including authorization boundaries, observed results, and reproducible probes. Used the exact filename requested.
+- `docs/TECHNICAL_VALIDATION_PLAN.md` — Updated the status and evidence links for the three pre-design validations.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Recorded the four unresolved pre-design blockers, their closure criteria, and the effect of the candidate requirements on the stale IR-01 wording.
+- `CHANGELOG.md` — Recorded the pre-design validation and readiness updates.
+- `AGENTS.md` — Added a rule to include a `YYYYMMDD` creation date in each new documentation filename.
+- `CHANGELOG.md` — Recorded the documentation filename rule.
+- `docs/FEASIBILITY_INDEPENDENT_REVIEW.md` — Added the independent audit of the technical feasibility review: requirement traceability, claim verification, harness/classification corrections, reliability, human-in-the-loop, security, reference-project research, risk, MVP, validation, and independent verdicts. The filename follows an explicit task instruction and therefore omits the `YYYYMMDD` suffix required by `AGENTS.md`.
+- `CHANGELOG.md` — Recorded the independent feasibility audit.
+- `docs/FEASIBILITY_REVIEW.md` — Revised the feasibility assessment after independent audit. Restored baseline acceptance and release requirements, incorporated verified harness evidence, and clarified isolation, regression, recovery and validation gates.
+- `docs/FEASIBILITY_FINDINGS_RESOLUTION.md` — Recorded dispositions and remaining gates for IR-01 through IR-18. Used the exact filename requested for this deliverable.
+- `docs/FEASIBILITY_INDEPENDENT_REVIEW.md` — Appended Round 2: independent re-review of the revised assessment and resolution record, with per-finding verification (17 CLOSED, IR-01 PARTIALLY CLOSED), disputed/deferred assessment, regression checks (RR-01), outstanding validation gates, human decisions, and updated quality and project verdicts.
+- `CHANGELOG.md` — Recorded the Round 2 re-review.
+- `CHANGELOG.md` — Recorded the feasibility revision and finding resolutions.
+- `docs/FEASIBILITY_REVIEW.md` — Recorded 14 owner decisions on step acceptance, release scope, provider use, logging, recovery and worktree defaults. Distinguished confirmed policies from pending qualification and spending authorization.
+- `docs/FEASIBILITY_FINDINGS_RESOLUTION.md` — Updated affected audit dispositions and remaining validation gates after the owner decisions.
+- `CHANGELOG.md` — Recorded the owner decisions and audit disposition updates.
+- `docs/HUMAN_DECISIONS.md` — Consolidated confirmed and pending decisions, proposed requirement refinements, and validation and readiness gates from the Round 2 feasibility review. Used the exact filename requested for the decision register.
+- `CHANGELOG.md` — Recorded the human decision register.
+- `docs/HUMAN_DECISIONS.md` — Recorded the A-01 choice to use the current local accounts for a paid qualification, with the combined spending cap and currency pending.
+- `CHANGELOG.md` — Recorded the A-01 decision update.
+- `docs/HUMAN_DECISIONS.md` — Recorded the owner's subscription clarification and the subscription-only authorization for A-01. Updated billing preflight evidence and kept V-01 pending.
+- `CHANGELOG.md` — Recorded the A-01 subscription clarification.
+- `docs/PROJECT_REQUIREMENTS.md` — Incorporated confirmed owner decisions, clarified step acceptance and recovery, and recorded MVP, 1.0 and deferred scope.
+- `docs/REQUIREMENTS_CHANGE_LOG.md` — Recorded original and revised requirements, approved decision mappings, and proposals still pending. Used the exact filename requested.
+- `docs/TECHNICAL_VALIDATION_PLAN.md` — Consolidated pending capability checks, minimum evidence and readiness gates. Used the exact filename requested.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Assessed Round 2 conditions and remaining design blockers. Used the exact filename requested.
+- `CHANGELOG.md` — Recorded the requirements refinement and readiness documents.
+
 ## 2026-12-02
 
 - `.gitignore` — Added common Python ignores for caches, virtual environments, build artifacts, and editor files.
