@@ -2,6 +2,10 @@
 
 ## 2026-12-03
 
+- `peach/workspace.py` — Bound bootstrap imports to sealed owner approvals, revalidated index and attribute state during exact-result recovery, and rejected file mode or metadata drift.
+- `tests/test_state_workspace.py` — Added approval-seal, exact-result recovery, executable-mode, `.gitattributes`, synthetic mountinfo, linked-worktree-source, and optional bind-mount regression coverage.
+- `CHANGELOG.md` — Recorded the IP-01B independent review fixes and review-finding closures.
+
 - `AGENTS.md` — Clarified the requirement for detailed, understandable docstrings and comments.
 - `CHANGELOG.md` — Recorded the project comment guidance update.
 
