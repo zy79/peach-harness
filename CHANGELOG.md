@@ -2,6 +2,19 @@
 
 ## 2026-12-03
 
+- `AGENTS.md` — Clarified the requirement for detailed, understandable docstrings and comments.
+- `CHANGELOG.md` — Recorded the project comment guidance update.
+
+- `peach/state.py` — Expanded class, method and transaction comments to explain state versions, auditing and recovery.
+- `peach/artifacts.py` — Explained private storage, digest checks, staging and atomic publication in docstrings and comments.
+- `CHANGELOG.md` — Recorded the IP-01A code explanation updates.
+
+- `pyproject.toml` — Added Python package metadata and a setuptools build for PEACH with no runtime dependencies.
+- `peach/state.py` — Added versioned SQLite workflow state and atomic audit events with duplicate-command and stale-state checks.
+- `peach/artifacts.py` — Added private SHA-256 artifact storage with atomic publication, verified reads, and safe retries after interruption.
+- `tests/test_state_store.py` — Added SQLite rollback and reopen checks, artifact interruption and retry checks, and privacy and digest validation checks.
+- `CHANGELOG.md` — Recorded the IP-01A storage foundation and its tests.
+
 - `docs/IMPLEMENTATION_PLAN_INDEPENDENT_REVIEW_20261203.md` — Independently reviewed the implementation-plan snapshot, execution slices, dependency graph, bootstrap and self-hosting cutoffs, promotion recovery, qualification gates, and owner-confirmation readiness.
 - `CHANGELOG.md` — Recorded the independent implementation-plan review and its changelog entry.
 

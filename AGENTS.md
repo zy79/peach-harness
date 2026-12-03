@@ -2,7 +2,7 @@
 
 - Follow PEP 8 and the style already used in the project. Prefer clear names and simple, readable code.
 - Add accurate type hints to new or changed public functions and interfaces where practical.
-- Write concise docstrings for public modules, classes, and functions, especially when behavior or constraints are not obvious.
+- Write clear, detailed docstrings for modules, classes, and functions to explain their purpose, behavior, inputs, outputs, and important constraints or failures where applicable. Add clear comments that explain non-obvious logic, design decisions, and recovery behavior to help readers understand the code.
 - Keep changes focused and reuse existing project patterns. Prefer the standard library over adding dependencies when it fits.
 - Include the creation date in the filename of each new documentation file, using the `YYYYMMDD` format (for example, `xxx_20261203.md`).
 - Add or update tests when changing behavior. Follow the project's existing test framework and run the relevant checks available in the repository.
