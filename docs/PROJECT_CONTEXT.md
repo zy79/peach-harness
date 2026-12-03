@@ -1,6 +1,6 @@
 # PEACH Project Context
 
-Last reconstructed: 2026-12-03 (Australia/Melbourne)
+Last updated 2026-12-03 (Australia/Melbourne)
 
 This document is a navigation and session-handover aid. It does not replace
 the approved requirements, owner decisions, validation evidence, or reviews.
@@ -42,31 +42,38 @@ Sources: [Requirements](PROJECT_REQUIREMENTS.md),
 - V-01, V-05, and V-06 are recorded PASS. The independent blocker-closure
   review returned evidence PASS and READY FOR SYSTEM DESIGN, within its
   recorded evidence scope.
-- No system design was found in the repository at the time of this update.
+- The primary system-design draft is ready for separate independent review.
+  Its production contracts and later validation gates are documented in the
+  draft.
 
 Sources: [Feasibility review history](FEASIBILITY_INDEPENDENT_REVIEW.md),
 [Requirements review](REQUIREMENTS_INDEPENDENT_REVIEW.md),
 [Blocker-closure review](PRE_DESIGN_BLOCKER_INDEPENDENT_REVIEW_20261203.md),
 [Validation results](TECHNICAL_VALIDATION_RESULTS.md),
-[Readiness assessment](SYSTEM_DESIGN_READINESS.md).
+[Readiness assessment](SYSTEM_DESIGN_READINESS.md),
+[System design draft](SYSTEM_DESIGN_20261203.md).
 
 ## Next Action and Remaining Gates
 
-Proceed to system design and independent design review. The owner selected
-Copilot's native sandbox; V-05 passed for the tested configuration. PBD-02
-remains open until the actual production reviewer launcher and applicable
-inherited approvals and saved trust are verified, with explicit sandbox use
-and fail-closed handling. PBD-01's approved requirements blob was persisted
-in commit `3aa40f4` and awaits independent verification. Neither finding
-blocks system design.
+Next, authorize a separate agent to perform the independent system-design
+review using the [reviewer prompt](SYSTEM_DESIGN_20261203.md#prompt-for-the-independent-system-design-reviewer).
+That review will assess readiness for implementation planning.
+
+The owner selected Copilot's native sandbox. V-05 passed for the tested
+configuration. PBD-02 remains open for production launch and resume,
+including the user-level rule lifecycle, inherited approvals, saved trust
+and fail-closed behavior. PBD-01's approved blob is in commit `3aa40f4`
+and awaits independent verification.
 
 Obtain separate authorization if a proposed live request requires it. If a
 role or profile must change, present the evidence and applicable A-02 decision
 to the owner.
 
-Pi qualification, real-project provider and plan approvals, unattended-use
-validation, optional Git publication, and 1.0 gates remain subject to their
-own triggers. See the validation plan and decision register for details.
+Design validation, PBD-02, Pi qualification, real-project provider and plan
+approvals, unattended use, optional Git publication and 1.0 conformance
+remain gated as listed in the [design validation matrix](SYSTEM_DESIGN_20261203.md#15-validation-milestone-evidence-and-mitigations).
+V-11 dummy acceptance precedes V-12 self-hosting. B-03 history fields,
+DC-01 native history settings and B-04 release placement remain pending.
 
 Sources: [Validation plan](TECHNICAL_VALIDATION_PLAN.md),
 [Validation results](TECHNICAL_VALIDATION_RESULTS.md),
@@ -85,11 +92,12 @@ Sources: [Validation plan](TECHNICAL_VALIDATION_PLAN.md),
 - `TECHNICAL_VALIDATION_PLAN.md`: validation gates and acceptance criteria.
 - `TECHNICAL_VALIDATION_RESULTS.md`: recorded experiments and limits.
 - `SYSTEM_DESIGN_READINESS.md`: current readiness assessment.
+- `SYSTEM_DESIGN_20261203.md`: primary system-design draft and independent review prompt.
 - `../tests/fixtures/closed_loop_dummy_project/`: future end-to-end fixture.
 
 The approved requirements govern the feasibility report. The IR-01/RR-01
-wording was corrected after the independent review; see the readiness
-assessment for the pending B-03 and DC-01 history decisions.
+wording and RIR-03 README references were corrected and await independent
+verification. [Finding status](SYSTEM_DESIGN_20261203.md#findings-and-open-validation).
 
 ## Working Conventions
 

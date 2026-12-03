@@ -2,6 +2,12 @@
 
 ## 2026-12-03
 
+- `docs/SYSTEM_DESIGN_INDEPENDENT_REVIEW_20261203.md` — Independently reviewed the A-03 system design, baseline persistence, staged gates, recovery contracts and implementation-planning readiness.
+- `CHANGELOG.md` — Recorded the independent system-design review and its changelog entry.
+- `docs/SYSTEM_DESIGN_20261203.md` — Designed the A-03 baseline workflow, evidence and recovery contracts, qualification gates, and independent review handoff.
+- `docs/PROJECT_CONTEXT.md` — Recorded the design draft, open qualification obligations and next independent review.
+- `CHANGELOG.md` — Recorded the system design and context update.
+
 - `docs/FEASIBILITY_REVIEW.md` — Corrected the IR-01 acceptance wording and clarified the RR-01 raw-log history boundary while retaining pending history decisions.
 - `README.md` — Corrected the requirements link and added Agent Arena to the research references for RIR-03.
 - `docs/SYSTEM_DESIGN_READINESS.md` — Recorded the documentary corrections and retained B-03 and DC-01 for owner decision.
