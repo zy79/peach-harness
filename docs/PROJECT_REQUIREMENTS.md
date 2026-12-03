@@ -51,6 +51,8 @@
 - 支持未来添加新的 Harness。
 - 支持检测 Harness 的安装状态、认证状态和可用能力。
 - 支持各 Harness 提供的 Session 管理能力。
+- 首批验证 Codex、GitHub Copilot CLI 和 Pi。正式 1.0 必须通过上述三种以及 Claude Code、OpenCode 的角色资格验证。每种 Harness 的支持声明以其已验证的版本、角色和运行模式为依据。
+- 对每个项目，按项目 Owner 批准的 Provider 清单发送项目内容。新增 Provider 必须先由 Owner 确认；手动和自动切换均适用。
 
 ## 4. Agent 配置（Agent Configuration）
 
@@ -69,7 +71,9 @@
 |---|---|---|---|
 | Coding Agent | Codex | GPT-6 Luna | Extra High |
 | Review Agent | GitHub Copilot | MAI Code 2 Flash | Max |
-| Backup Reviewer | Pi | DeepSeek / GLM 等 | 可配置 |
+| Backup Reviewer | Pi | `deepseek/deepseek-flash`（首测目标） | 可配置，按实际 Provider 和模型验证 |
+
+目标配置不限制用户选择其他获准的 Harness、Provider 或模型。列入目录、历史记录或已提交的命令参数不能证明当前账号实际可运行该组合。所选组合的运行资格以适用的模型、档位、权限和账号证据为准。
 
 ## 5. Implementation Plan 管理（Plan Management）
 
@@ -81,9 +85,9 @@
 - 能够识别需要人工审查、选择或输入的步骤。
 - 保留原始 Plan 的任务粒度和执行顺序。
 - 原始 Implementation Plan 始终作为需求的最终依据。
-- 支持在正式执行前查看和确认识别出的任务列表。
+- 正式执行前展示与原文对应的任务、顺序、依赖、验收条件和人工门禁，供用户确认。无法确定的解释需由用户裁定。
 - 不允许擅自跳过、合并、删除或重新排列任务。
-- 能够检测 Plan 在执行期间发生的变化。
+- 检测 Plan 在执行中及恢复前的变化。发现实质变化或不能确定影响时暂停，展示受影响的步骤、现有证据和待重验项，由 Owner 确认后继续。仅在能明确识别为纯排版变化且不影响原意、粒度和顺序时继续。
 
 ## 6. 自动化执行流程（Automated Execution Workflow）
 
@@ -102,18 +106,20 @@
 11. Coding Agent 验证并修复问题。
 12. Coding Agent 生成更新后的 Review Prompt。
 13. Review Agent 重新审查。
-14. 重复上述 Review/Fix 流程，直到通过或需要人工介入。
-15. 完成当前 Step 所需的人工审批。
+14. 重复上述 Review/Fix 流程，直到满足 §17 的普通 PASS 条件，或进入人工介入。只有 §9 规定的 Owner 可以走人工接受路径。
+15. 确认当前候选的累计必需测试、所有验收条件和所需人工审批。满足 §17 的相应路径后将当前 Step 标记为完成。
 16. Coding Agent 生成下一步的 Implementation Prompt 和 Handover Context。
 17. 创建新的 Coding Agent Session 执行下一步。
 18. 重复以上流程，直到整个 Implementation Plan 完成。
 19. 执行最终验证并生成完成报告。
 
+首个闭环中，PEACH 启动的 Coding 和 Review CLI 交替运行。确认上一个 Agent CLI 和它所属的进程均已退出后，再启动下一个。无法确认时暂停并保留现场。
+
 ## 7. Session 管理（Session Management）
 
 - 每个 Implementation Step 使用独立的 Coding Agent Session。
-- 当前 Step 的 Implementation、Fix 和 Handover 应保留在同一个 Coding Agent Session 中。
-- Review FAIL 后能够准确恢复对应的 Coding Agent Session。
+- 当前 Step 的 Implementation、Fix 和 Handover 应保留在同一个 Coding Agent Session 中。Review FAIL 后，核对已存在的原 Session 和当前 Workspace，再精确恢复。
+- 原 Session 不可用或无法确认身份时，暂停并向 Owner 展示已有改动、未解决 Findings 和上下文。经 Owner 明确确认后，可带着完整 Handover 启动新的 Session，保留已有工作，并记录会话更换。跨 Harness 时通过 Handover 传递上下文。
 - 每轮 Review 默认使用新的独立 Reviewer Session。
 - 不同 Step 之间通过 Implementation Prompt 和 Handover Context 传递必要信息。
 - 避免整个 Implementation Plan 长期使用同一个 Session，造成 Context 不断膨胀。
@@ -126,13 +132,13 @@
 - Coding Agent 和 Review Agent 必须具有独立的角色和上下文。
 - 支持不同 Harness、不同 Provider 或不同 Model 之间的交叉审查。
 - Coding Agent 负责 Implementation 和 Fix。
-- Review Agent 负责独立审查，不直接修改业务代码。
+- Review Agent 负责独立审查，在 Reviewer 角色中对候选代码只读。资格验证须证明该角色能够读取准确候选，且继承的信任、已有授权或启用的工具不会扩大其对候选的写权限。
 - Reviewer 必须能够检查实际代码，而不是仅根据 Coding Agent 的描述作出判断。
 - Reviewer 必须参考原始 Plan、当前 Step 的 Requirements 和 Acceptance Criteria。
 - 每个 Implementation Step 必须独立接受 Review。
-- Review 必须提供明确的 PASS 或 FAIL 结论。
-- FAIL 时必须提供具体、可执行的 Findings。
-- 新一轮 Review 必须验证之前发现的问题是否已经解决。
+- Review 必须提供明确的 PASS 或 FAIL 结论。PEACH 按 §17 结合当前候选和测试证据验证 PASS。
+- FAIL 时必须提供具体、可执行的 Findings。普通验收路径中任何有效 Finding，包括 minor，都须修复并复审。
+- 新一轮 Review 必须验证之前的有效 Findings 是否已经解决。对声称是误报的 Finding，先由独立 Reviewer 审核证据并记录理由；仍有争议时由 Owner 裁定。保留原 Finding 和原结论。撤销误报后仍须取得干净的独立审查结果才可走普通 PASS。
 - 不允许因为 Reviewer 持续返回 FAIL 而自动更换 Reviewer 来获得 PASS。
 - 不允许将 Review 执行失败、超时或无效结果视为 PASS。
 
@@ -168,19 +174,21 @@ Review 范围应包括：
 - 支持 Plan 中预先定义的人工审批和决策步骤。
 - 支持 Agent 在执行过程中主动提出人工介入请求。
 - 等待人工响应时暂停相关 Workflow。
-- 人工响应后能够恢复原有 Session 和执行上下文。
+- 人工响应后能够恢复原有 Session 和执行上下文；原 Session 不可用时按 §7 的 Owner 确认和 Handover 规则处理。
 - 人工拒绝后，能够将 Feedback 传递给 Coding Agent 进行修复。
 - 人工要求的修复完成后，需要重新经过自动 Review。
 - 不允许自动跳过 Plan 中明确要求的 Human Approval。
 - 支持配置每个 Step、每个 Phase 或整个 Plan 的人工审批策略。
-- 人工 Override 与 Agent Review PASS 必须明确区分。
+- 只有 Owner 可以明确 Override 自动审查判断或豁免有效 Finding。记录批准人、受影响问题、原始结论及理由，将结果记录为独立的「人工接受」而非 PASS。
+- 人工接受和豁免不能代替必需测试、验收条件或 Plan 明确要求的 Human Approval。
 - 所有人工决策和审批必须可以追溯。
 
 ## 10. Agent Fallback（备用 Agent）
 
 - 支持为每个 Agent Role 配置一个或多个备用 Harness 或 Model。
 - 当主要 Agent 无法使用时，可以切换至备用 Agent。
-- 支持手动切换和用户授权的自动切换。
+- 支持手动切换。首个闭环在错误发生时暂停、报告原因并保留现场，等待人工选择。正式 1.0 必须支持预先授权的自动切换。
+- 自动切换仅在确认适用的可用性故障、备用 Profile 具备资格、Provider 在当前项目批准清单内且使用费用已在授权范围内时发生。错误原因或执行结果不明时暂停并核对现场。与同一 Agent 的人工重试分开处理。
 - 支持因以下原因触发 Fallback：
   - 使用额度耗尽。
   - 订阅失效。
@@ -212,7 +220,8 @@ Review 范围应包括：
 - 恢复时不应重复执行已经通过验收的 Steps。
 - 恢复时不能丢失未完成的任务和 Findings。
 - 能够识别中断期间发生的代码或 Plan 变化。
-- 避免重复修改或覆盖用户已有工作。
+- 避免重复修改或覆盖用户已有工作。默认在独立 Git worktree 中执行。
+- PEACH 自身保存的原始日志在运行结束后保留 30 天，到期后保留不含原始日志的验收和审计记录。活动运行保留必要恢复信息；Harness 原生 Session 历史按各自设置管理。
 
 ## 12. 实时监控（Real-time Observability）
 
@@ -297,6 +306,8 @@ Web 界面需要支持以下功能：
 - 查看错误日志。
 - 查看人工审批和决策记录。
 
+历史 Prompt 和错误日志的原文查看受 §11 的 PEACH 原始日志保留期约束。到期后的验收和审计记录仍可追溯；具体历史视图字段及原生 Session 历史设置待确认。
+
 ## 14. VS Code 集成（VS Code Integration）
 
 - 支持从 VS Code 启动整个 Implementation Workflow。
@@ -323,7 +334,7 @@ Web 界面需要支持以下功能：
 
 - 支持配置最大 Review/Fix 循环次数。
 - 能够检测重复 Findings 和无法收敛的 Review Loop。
-- 支持超时、重试和错误处理。
+- 支持超时、重试和错误处理。到 1.0，同一 Agent 的重试由人工决定；执行结果不明时先保留并核对现场。
 - 遇到无法解决的问题时能够暂停并请求人工介入。
 - 不允许 Agent 擅自跳过未完成的 Step。
 - 不允许 Agent 擅自扩大当前 Implementation Scope。
@@ -331,11 +342,22 @@ Web 界面需要支持以下功能：
 - 不允许未经授权执行破坏性操作。
 - 不允许覆盖或丢弃用户已有的代码修改。
 - 不允许未经授权自动 Commit、Push 或修改 Git History。
+- Step 完成后可选 Commit 并 Push。执行前展示拟提交改动、分支、目标 Remote 和将推送的提交范围，等待明确授权。改动归属或推送范围不明时暂停。单独记录发布结果；是否发布及 Git 操作结果不改变 Step 的验收结论。
 - 支持使用各 Harness 的权限控制能力。
-- 支持配置额度或费用限制。
+- 支持配置额度或费用限制。资格验证若会产生额外费用，须先由 Owner 明确批准账号、Provider 和最高额外支出，并确认所选方式能遵守该范围。
+- 首闭环保留并报告 Harness 返回的额度错误。主动额度检测放到首闭环之后；额度或费用控制仍属于项目范围。
 - 不允许因 CLI 错误或无效输出而错误推进 Workflow。
 
 ## 17. 验收与完成条件（Completion Criteria）
+
+### 单步验收
+
+- 审查结论和测试结果必须对应当前候选。所有必需的累计测试实际运行且通过，范围包括当前 Step 和所有此前已验收 Steps 的必需测试。
+- 普通路径要求当前候选的独立 Review 有效并报告零 Findings，且必需测试全部通过，才能认定为普通 PASS。所有有效问题均须修复并重新审查。没有测试证据、测试失败或审查无效的情况不得认定为 PASS。
+- 人工接受仅按 §9 由 Owner 记录 Override 或 Finding 豁免，保留原始结论且结果为非 PASS。两条路径都必须满足累计测试、验收条件及所有必需的审批。不能自动验证的条件，由 Owner 查看证据并确认。
+- 满足对应路径和上述门槛后将该 Step 标记为完成。PASS 或人工接受证明该候选符合记录的验收门槛，不能保证代码不存在未发现的缺陷。
+
+### 整体计划验收
 
 只有满足以下条件，才能将整个 Implementation Plan 标记为完成：
 
@@ -459,8 +481,15 @@ PEACH 应作为独立项目从头开发。系统设计和实现应充分研究�
 
 ## 需求范围说明
 
-本文件作为 Requirements Specification，暂不限定具体架构、数据库、通信协议、状态机实现方式或前端框架。
+本文件作为 Requirements Specification，暂不限定具体架构、数据库、通信协议、状态机实现方式或前端框架。Python 后端、多 Harness 支持、Plan 驱动、交叉 Review、Session 管理、人工介入和实时监控属于核心需求。多项目并行、费用统计和额外 Agent Role 仍属于项目范围，交付版本按下表处理。
 
-Python 后端、多 Harness 支持、Plan 驱动、交叉 Review、Session 管理、人工介入和实时监控属于核心需求；多项目并行、费用统计、额外 Agent Role 等属于扩展需求，后续可以再划分 Must-have、Should-have 和 Nice-to-have。
+| 范围 | 优先级 | 已确认的能力与约束 |
+| --- | --- | --- |
+| MVP／首个端到端闭环 | MUST HAVE | 使用已验证的主力组合，在独立 CLI 中依序实现、测试、独立 Review、修复并验收；保留角色输出、持久进度、人工审批、出错暂停、人工重试及具备资格的人工切换。先在 dummy project 验收闭环，再在独立 worktree 用 PEACH 执行自身确认的 Plan。 |
+| 首批 Harness 资格及备用启用 | MUST HAVE | 首批验证 Codex、Copilot CLI 和 Pi。主力资格独立开展。Pi 的指定 Profile 须验证通过后才可作为备用，首个主力闭环可先行。 |
+| 正式 1.0 的已定门槛 | MUST HAVE | 五种 Harness 均具备声明的角色资格，支持预先授权的自动切换，同 Agent 重试仍由人工决定。 |
+| 可选发布 | COULD HAVE | 步骤完成后的 Commit 并 Push 需单独授权和资格验证，不作为首闭环前置条件。 |
+| MVP 后及待排期能力 | DEFERRED | 主动额度检测明确在首闭环之后。Web、VS Code、Remote SSH、多项目并行及费用统计的具体发布归属仍待决定，其原有需求继续适用。 |
+| 长期扩展 | SHOULD HAVE | §18 的未来 Agent Role 和 Workflow 类型为扩展方向，初始设计须考虑支持边界，首闭环无需交付这些扩展。 |
 
-文中所列模型及 Thinking Level 为目标配置，其实际可用性需要在实现时根据对应 Harness 和用户账户验证。
+从开始就须考虑独立运行、跨 Harness 角色选择、计划证据、权限边界、人工授权、可恢复状态与后续扩展。以上约束不指定实现机制。文中模型和档位是目标配置，实际能力、费用、权限及恢复行为以适用的资格验证为准。设计前、启用前和发布前的各自门槛见[技术验证计划](TECHNICAL_VALIDATION_PLAN.md)。
