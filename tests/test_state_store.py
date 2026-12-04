@@ -1,6 +1,8 @@
 """Tests for atomic workflow state and private artifact publication."""
 
 import hashlib
+import os
+import shutil
 import sqlite3
 import stat
 import subprocess
@@ -11,6 +13,7 @@ from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from textwrap import dedent
+from unittest.mock import patch
 
 from peach.artifacts import ArtifactIntegrityError
 from peach.state import (
@@ -199,12 +202,176 @@ class StateStoreTests(unittest.TestCase):
     def test_reopen_rejects_unknown_schema_version(self) -> None:
         self._start_run()
         with closing(sqlite3.connect(self.database)) as database, database:
-            database.execute("PRAGMA user_version = 2")
+            database.execute("PRAGMA user_version = 3")
         with self.assertRaisesRegex(RuntimeError, "Unsupported state schema"):
             StateStore(self.directory)
         with closing(sqlite3.connect(self.database)) as database:
             version = database.execute("PRAGMA user_version").fetchone()[0]
-            self.assertEqual(version, 2)
+            self.assertEqual(version, 3)
+
+    def test_live_store_rejects_database_symlink_substitution(self) -> None:
+        self._start_run()
+        other = self.directory.parent / "other.sqlite3"
+        with closing(sqlite3.connect(other)) as database:
+            database.execute("CREATE TABLE replacement (value TEXT)")
+        self.database.rename(self.directory / "original.sqlite3")
+        self.database.symlink_to(other)
+        with self.assertRaises(OSError):
+            self.store.get_state("run-1")
+
+    def test_database_symlink_swap_during_sqlite_open_is_rejected(self) -> None:
+        self._start_run()
+        external = self.directory.parent / "external.sqlite3"
+        with closing(sqlite3.connect(external)) as database:
+            database.execute("CREATE TABLE unrelated (value TEXT)")
+        original_connect = sqlite3.connect
+        original_path = self.directory / "original.sqlite3"
+
+        def substitute_during_open(*args, **kwargs):
+            self.database.rename(original_path)
+            self.database.symlink_to(external)
+            try:
+                return original_connect(*args, **kwargs)
+            finally:
+                self.database.unlink()
+                original_path.rename(self.database)
+
+        with patch("peach.state.sqlite3.connect", side_effect=substitute_during_open):
+            with self.assertRaises((OSError, sqlite3.Error)):
+                self.store.get_state("run-1")
+        self.assertEqual(self.store.get_state("run-1").stage, "ready")
+
+    def test_database_regular_file_swap_during_open_is_rejected(self) -> None:
+        self._start_run()
+        external = self.directory.parent / "external.sqlite3"
+        shutil.copyfile(self.database, external)
+        external.chmod(0o600)
+        with closing(sqlite3.connect(external)) as database, database:
+            database.execute("UPDATE run_state SET stage='substituted'")
+        original_connect = sqlite3.connect
+        original_path = self.directory / "original.sqlite3"
+
+        def substitute_during_open(*args, **kwargs):
+            self.database.rename(original_path)
+            external.rename(self.database)
+            try:
+                return original_connect(*args, **kwargs)
+            finally:
+                self.database.rename(external)
+                original_path.rename(self.database)
+
+        with patch("peach.state.sqlite3.connect", side_effect=substitute_during_open):
+            with self.assertRaises(sqlite3.OperationalError):
+                self.store.get_state("run-1")
+        self.assertEqual(self.store.get_state("run-1").stage, "ready")
+
+    def test_vfs_qualification_rejects_mismatched_inode_acceptance(self) -> None:
+        script = dedent("""
+            import sqlite3
+            from peach import state
+
+            original = sqlite3.connect
+            first_fd = None
+
+            def accept_wrong_inode(database_uri, *args, **kwargs):
+                global first_fd
+                prefix, supplied_fd = database_uri.rsplit("&peach_fd=", 1)
+                if first_fd is None:
+                    first_fd = supplied_fd
+                return original(prefix + "&peach_fd=" + first_fd, *args, **kwargs)
+
+            sqlite3.connect = accept_wrong_inode
+            try:
+                state._register_anchored_vfs()
+            except RuntimeError as error:
+                if "mismatched inode" in str(error):
+                    raise SystemExit(0)
+            raise SystemExit(1)
+        """)
+        child = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True,
+            text=True, timeout=10, check=False,
+        )
+        self.assertEqual(child.returncode, 0, child.stderr)
+
+    def test_anchored_vfs_rejects_actual_mismatched_descriptor(self) -> None:
+        other = self.directory / "other.sqlite3"
+        other.write_bytes(b"")
+        other.chmod(0o600)
+        descriptor = os.open(other, os.O_RDONLY | os.O_NOFOLLOW)
+        self.addCleanup(os.close, descriptor)
+        uri = (
+            f"file:/proc/self/fd/{self.store._directory_fd}/state.sqlite3"
+            f"?mode=rw&vfs=peach-anchored-v1&peach_fd={descriptor}"
+        )
+        with self.assertRaises(sqlite3.OperationalError):
+            sqlite3.connect(uri, uri=True)
+
+    def test_database_and_journal_remain_anchored_after_directory_swap(self) -> None:
+        self._start_run()
+        moved = self.directory.parent / "moved-control"
+        external = self.directory.parent / "external-control"
+        external.mkdir(mode=0o700)
+        self.directory.rename(moved)
+        self.directory.symlink_to(external, target_is_directory=True)
+        with self.store._connect() as database:
+            database.execute("BEGIN IMMEDIATE")
+            database.execute("UPDATE run_state SET stage='review' WHERE run_id='run-1'")
+            self.assertTrue((moved / "state.sqlite3-journal").exists())
+            self.assertFalse((external / "state.sqlite3-journal").exists())
+            database.commit()
+        self.assertEqual(self.store.get_state("run-1").stage, "review")
+        self.assertEqual(list(external.iterdir()), [])
+
+    def test_initialization_anchors_artifacts_to_opened_control_root(self) -> None:
+        control = self.directory.parent / "new-control"
+        moved = self.directory.parent / "moved-new-control"
+        original_initialize = StateStore._initialize
+
+        def replace_after_initialize(store):
+            original_initialize(store)
+            control.rename(moved)
+            control.mkdir(mode=0o700)
+
+        with patch.object(StateStore, "_initialize", replace_after_initialize):
+            store = StateStore(control)
+        digest = store.artifacts.publish(b"anchored initialization")
+        self.assertTrue((moved / "artifacts" / digest).exists())
+        self.assertFalse((control / "artifacts").exists())
+
+    def test_control_replacement_between_stat_and_open_is_rejected(self) -> None:
+        control = self.directory.parent / "victim-control"
+        control.mkdir(mode=0o700)
+        moved = self.directory.parent / "victim-original"
+        original_open = os.open
+        swapped = False
+
+        def replace_before_open(path, flags, *args, **kwargs):
+            nonlocal swapped
+            if path == control.name and kwargs.get("dir_fd") is not None:
+                control.rename(moved)
+                control.mkdir(mode=0o700)
+                swapped = True
+            return original_open(path, flags, *args, **kwargs)
+
+        with patch("peach.artifacts.os.open", side_effect=replace_before_open):
+            with self.assertRaises(PermissionError):
+                StateStore(control)
+        self.assertTrue(swapped)
+        self.assertFalse((control / "state.sqlite3").exists())
+        self.assertFalse((moved / "state.sqlite3").exists())
+
+    def test_sqlite_journal_symlink_cannot_modify_external_file(self) -> None:
+        self._start_run()
+        external = self.directory.parent / "external-journal"
+        external.write_bytes(b"external journal must remain unchanged")
+        journal = self.directory / "state.sqlite3-journal"
+        journal.symlink_to(external)
+        try:
+            self._change_stage()
+        except sqlite3.Error:
+            pass
+        self.assertEqual(external.read_bytes(), b"external journal must remain unchanged")
 
     def test_interrupted_staging_is_unpublished_and_retryable(self) -> None:
         self._start_run()
@@ -217,10 +384,12 @@ class StateStoreTests(unittest.TestCase):
             from peach import artifacts
             from peach.state import StateStore
 
-            temporary_file = artifacts.tempfile.NamedTemporaryFile
+            fdopen = artifacts.os.fdopen
 
-            def interrupted_file(*args, **kwargs):
-                staged = temporary_file(*args, **kwargs)
+            def interrupted_file(descriptor, mode="r", *args, **kwargs):
+                staged = fdopen(descriptor, mode, *args, **kwargs)
+                if mode != "wb":
+                    return staged
                 write = staged.write
 
                 def write_prefix_then_exit(data):
@@ -232,7 +401,7 @@ class StateStoreTests(unittest.TestCase):
                 staged.write = write_prefix_then_exit
                 return staged
 
-            artifacts.tempfile.NamedTemporaryFile = interrupted_file
+            artifacts.os.fdopen = interrupted_file
             store = StateStore(Path(sys.argv[1]))
             store.artifacts.publish(b"example evidence")
         """)
@@ -271,8 +440,8 @@ class StateStoreTests(unittest.TestCase):
 
             link = os.link
 
-            def link_then_exit(source, destination):
-                link(source, destination)
+            def link_then_exit(source, destination, *args, **kwargs):
+                link(source, destination, *args, **kwargs)
                 os._exit(73)
 
             os.link = link_then_exit

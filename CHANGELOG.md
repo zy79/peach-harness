@@ -1,6 +1,106 @@
 # Changelog
 
+## 2026-12-04
+
+- `peach/artifacts.py` — Record managed-copy completion and rollback intent, recover interrupted rollback, and anchor standalone artifact roots through their parent descriptors.
+- `peach/state.py` — Persist managed-copy rollback intent before sidecar recovery.
+- `tests/test_raw_log_expiry.py` — Cover interrupted rollback sidecar writes and standalone artifact directory substitution during open.
+- `tests/test_raw_log_expiry.py` — Cover interrupted reset of an already completed copy, followed by retry or expiry cleanup.
+- `tests/test_raw_log_expiry.py` — Cover standalone copy recovery after an interrupted rollback sidecar write.
+- `CHANGELOG.md` — Recorded the latest IP-01C repair.
+- `peach/artifacts.py` — Verify managed-copy destination identity through completion, reject pre-expiry cleanup evidence and mismatched copy cleanup fields, and open private control roots through their parent descriptors.
+- `peach/state.py` — Anchor control-directory initialization to a validated parent-relative descriptor.
+- `tests/test_raw_log_expiry.py` — Cover destination substitution after final verification, pre-expiry cleanup timestamps, and mismatched copy cleanup fields.
+- `tests/test_raw_log_expiry.py` — Cover destination substitution immediately after SQLite completion and pending rollback.
+- `tests/test_state_store.py` — Cover control-directory replacement between inspection and open.
+- `CHANGELOG.md` — Recorded the latest IP-01C review repairs.
+- `peach/artifacts.py` — Preserve pending cleanup timestamps, reject mismatched sidecar cleanup times, reconcile removed copy paths, close copy descriptors on wrapping failures, and recheck copy publication before completion.
+- `peach/artifacts.py` — Allow expired pending publication intent to be reconciled and remove its staging bytes without synthesizing SQLite raw evidence.
+- `peach/artifacts.py` — Reject raw publication timestamps after the durable run end during access and cleanup.
+- `peach/state.py` — Open the artifact directory relative to the retained control-directory descriptor.
+- `tests/test_raw_log_expiry.py` — Extend interrupted cleanup replay and cover a removed copy that remains on disk.
+- `tests/test_raw_log_expiry.py` — Cover cleanup of interrupted pending raw publication without a SQLite raw record.
+- `tests/test_raw_log_expiry.py` — Cover expired pending raw publication after SQLite registration has committed.
+- `tests/test_raw_log_expiry.py` — Use publication times preceding simulated end times and cover post-end publication evidence.
+- `tests/test_raw_log_expiry.py` — Cover substitution after initial managed-copy verification.
+- `tests/test_raw_log_expiry.py` — Check copy staging and existing-file descriptors close on fdopen failures.
+- `tests/test_raw_log_expiry.py` — Reject stale sidecar cleanup timestamps without deletion or normalization.
+- `tests/test_state_store.py` — Cover control-directory replacement during store initialization.
+- `tests/test_state_store.py` — Exercise the anchored VFS with an actual mismatched file descriptor.
+- `CHANGELOG.md` — Recorded the current review-finding repairs and regression coverage.
+- `peach/artifacts.py` — Allow replay when a completed copy's parent directory has already been removed.
+- `tests/test_raw_log_expiry.py` — Cover repeated cleanup after removal of an empty copy directory.
+- `CHANGELOG.md` — Recorded cleanup replay follow-up.
+- `peach/artifacts.py` — Replay staging cleanup for raw artifacts and copies already marked removed, preserving completed audit records.
+- `tests/test_raw_log_expiry.py` — Cover staging remnants after completed cleanup and idempotent replay.
+- `CHANGELOG.md` — Recorded completed-cleanup staging recovery.
+- `peach/state.py` — Qualify the loaded unix VFS with matching and mismatched inode opens instead of limiting SQLite to specific version numbers.
+- `tests/test_state_store.py` — Verify that VFS qualification rejects a mocked acceptance of mismatched inode evidence.
+- `CHANGELOG.md` — Recorded runtime SQLite VFS qualification.
+- `peach/state.py` — Permit the SQLite 3.45.1 unix VFS after exercising its opened-file layout and recovery tests on the Ubuntu system interpreter.
+- `CHANGELOG.md` — Recorded SQLite compatibility validation.
+- `peach/state.py` — Verify the SQLite unix VFS database descriptor against the pinned inode before accepting each open; fail closed on unsupported SQLite VFS versions.
+- `tests/test_state_store.py` — Cover temporary regular-file substitution during SQLite open.
+- `tests/test_state_store.py` — Check that a journal symlink cannot modify an external file.
+- `CHANGELOG.md` — Recorded the SQLite opened-inode verification follow-up.
+- `peach/state.py` — Preserve descriptor-relative SQLite database and journal paths with a no-follow VFS and validate the database identity on each connection.
+- `tests/test_state_store.py` — Exercise symlink substitution during SQLite open and journal placement after directory replacement.
+- `CHANGELOG.md` — Recorded descriptor-relative SQLite VFS hardening.
+- `tests/test_raw_log_expiry.py` — Cover direct lifecycle transition replay after a failed sidecar mirror write.
+- `tests/test_raw_log_expiry.py` — Cover rejection of sidecar copy publication ahead of SQLite.
+- `CHANGELOG.md` — Recorded direct transition recovery coverage.
+- `peach/artifacts.py` — Reconcile legacy anonymous copy staging when every copy in the directory belongs to an expired run; retain ambiguous staging when protected copies share the directory.
+- `tests/test_raw_log_expiry.py` — Cover legacy staging cleanup and protection of shared active-copy directories.
+- `CHANGELOG.md` — Recorded legacy staging reconciliation.
+- `peach/state.py` — Revalidate the database identity using no-follow descriptors before opening SQLite connections.
+- `tests/test_state_store.py` — Cover replacement of an initialized database by a symlink.
+- `CHANGELOG.md` — Recorded the database connection hardening follow-up.
+- `peach/artifacts.py` — Remove private incomplete raw staging files for expired digests during cleanup.
+- `tests/test_raw_log_expiry.py` — Cover removal of incomplete raw staging bytes after expiry.
+- `peach/artifacts.py` — Associate new copy staging entries with their copy IDs and remove them during expiry cleanup.
+- `tests/test_raw_log_expiry.py` — Cover expiry cleanup of attributed copy staging bytes.
+- `peach/artifacts.py` — Block cleanup when legacy anonymous copy staging entries require reconciliation.
+- `tests/test_raw_log_expiry.py` — Cover fail-closed cleanup for legacy copy staging entries.
+- `CHANGELOG.md` — Recorded the raw staging cleanup follow-up.
+- `peach/artifacts.py` — Reject sidecar cleanup or copy publication states ahead of SQLite, validate pending standalone raw records, and close duplicated descriptors when file wrapping fails.
+- `tests/test_raw_log_expiry.py` — Added regressions for sidecar-ahead cleanup, malformed pending standalone evidence, and descriptor wrapping failures.
+- `CHANGELOG.md` — Recorded the partial IP-01C review repair.
+- `peach/artifacts.py` — Reconcile interrupted publication hard links, reject multiply linked raw reads, and read the registry through a no-follow descriptor.
+- `peach/artifacts.py` — Reconcile raw and managed-copy timestamps, cleanup state, and IDs across SQLite and sidecar evidence; preserve copy creation times on retry.
+- `peach/artifacts.py` — Reject managed-copy paths that cross mount identities, malformed standalone lifecycle fields, nonterminal ended states, and cleanup evidence inconsistent with run state.
+- `peach/state.py` — Require terminal stages for run-end transitions and validate managed-copy publication status and retry metadata.
+- `tests/test_raw_log_expiry.py` — Added regressions for hard-link interruption, registry path swaps, metadata replay, attempt-less evidence, lifecycle stages, and mount crossing.
+- `tests/test_state_store.py` — Updated the unsupported-schema regression fixture to use schema version 3.
+- `peach/artifacts.py` — Require a durable lifecycle before raw publication, reject new raw evidence for ended runs, and use a pending registration marker to recover safely after SQLite/sidecar write interruptions.
+- `peach/state.py` — Reconcile the lifecycle sidecar from committed SQLite state before lifecycle transitions and idempotent end/resume retries.
+- `tests/test_raw_log_expiry.py` — Added exact retention-boundary, ended-publication, unknown-run, registration-retry, and lifecycle-mirror recovery regressions.
+- `peach/artifacts.py` — Anchor registry, digest, managed-copy and cleanup operations to the opened artifact-root descriptor; reject future replay timestamps and validate standalone raw metadata before cleanup; verify managed-copy bytes and file metadata after publication.
+- `tests/test_raw_log_expiry.py` — Added regressions for missing standalone cleanup metadata, future SQLite/sidecar cleanup evidence, live root-path substitution, and managed-copy destination substitution after publication.
+- `CHANGELOG.md` — Recorded the IP-01C repair and regression-test follow-up.
+- `CHANGELOG.md` — Recorded the IP-01C repair follow-up.
+- `CHANGELOG.md` — Recorded the artifact-root, cleanup-metadata, and post-publication verification follow-up.
+
 ## 2026-12-03
+
+- `peach/state.py` — Added durable run end/resume lifecycle fields, raw-log evidence registration, schema-v1 replay migration, and 30-day cleanup coordination.
+- `peach/state.py` — Made ended runs terminal, blocked contradictory lifecycle transitions, and preserved end timestamps across completed transitions.
+- `peach/artifacts.py` — Added raw-log publication, active/resumable and post-end access enforcement, private managed copies, and replay-safe interruption cleanup.
+- `peach/artifacts.py` — Rejects date-only or naive end timestamps, validates contradictory lifecycle flags, reconciles stale attempt evidence, and performs no-follow managed-copy cleanup.
+- `peach/state.py` — Rejects terminal-stage lifecycle contradictions and serializes lifecycle transitions with copy publication and cleanup.
+- `peach/artifacts.py` — Made standalone lifecycle setters terminal and immutable, reconciled SQLite and sidecar raw evidence strictly, preserved retry attempt metadata, and serialized copy/cleanup operations.
+- `peach/state.py` — Migrated v1 terminal runs from stage and terminal audit history, preserving valid end times or blocking uncertain terminal runs.
+- `peach/artifacts.py` — Enforced stage/flag consistency, exact attempt-ID reconciliation, and single-owner managed-parent descriptor cleanup.
+- `peach/state.py` — Made v1 terminal migration irreversible across later pause events and authoritative on the newest terminal event; rejected future end timestamps at recording and migration.
+- `peach/artifacts.py` — Added strict sidecar digest reconciliation and unlock-safe lock-descriptor closure.
+- `peach/state.py` — Initialized migration terminal-event evidence before audit lookup and migrates terminal stages without audit rows as ended/non-resumable with unknown end time.
+- `peach/artifacts.py` — Reconciled sidecar managed-copy IDs against lookup keys and SQLite copy records.
+- `peach/artifacts.py` — Serialized raw publication and registration with cleanup/lifecycle locks, rejecting expired publication and preventing cleanup from accepting future caller clocks.
+- `tests/test_raw_log_expiry.py` — Added active/resumable, expiry, invalid-end-time, interruption retry, audit-retention, stale-evidence, repeated-operation, and primary-workspace regression coverage.
+- `tests/test_raw_log_expiry.py` — Added review regressions for terminal resumes, contradictory flags, strict timestamps, parent-symlink replacement, and partial copy/raw unlink retries.
+- `tests/test_raw_log_expiry.py` — Added second-round regressions for terminal stages, standalone lifecycle immutability, missing SQLite evidence, retry metadata, copy/end/cleanup races, and partial-cleanup audit history.
+- `tests/test_raw_log_expiry.py` — Added cleanup/publication race and future cleanup clock regressions.
+- `tests/test_state_store.py` — Updated the unsupported-schema fixture to reserve the new lifecycle schema version.
+- `CHANGELOG.md` — Recorded the IP-01C raw-log lifecycle implementation and directly related test updates.
 
 - `peach/workspace.py` — Bound bootstrap imports to sealed owner approvals, revalidated index and attribute state during exact-result recovery, and rejected file mode or metadata drift.
 - `tests/test_state_workspace.py` — Added approval-seal, exact-result recovery, executable-mode, `.gitattributes`, synthetic mountinfo, linked-worktree-source, and optional bind-mount regression coverage.
