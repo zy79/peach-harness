@@ -203,11 +203,11 @@ The roadmap is indicative; detailed design and implementation sequencing remain 
 
 ## Documentation
 
-- [Project Requirements](docs/ROJECT_REQUIREMENTS.md) — detailed functional and non-functional requirements.
+- [Project Requirements](docs/PROJECT_REQUIREMENTS.md) — detailed functional and non-functional requirements.
 
 ## Inspiration
 
-PEACH is intended to be developed independently while learning from existing open-source projects, including [ralphex](https://github.com/umputun/ralphex), [TAKT](https://github.com/nrslib/takt), [crew](https://github.com/dichovsky/crew), [agent-dashboard](https://github.com/dustinblack/agent-dashboard), and [Ralph Workflow](https://github.com/Ralph-Workflow/Ralph-Workflow).
+PEACH is intended to be developed independently while learning from existing open-source projects, including [ralphex](https://github.com/umputun/ralphex), [TAKT](https://github.com/nrslib/takt), [crew](https://github.com/dichovsky/crew), [agent-dashboard](https://github.com/dustinblack/agent-dashboard), [Ralph Workflow](https://github.com/Ralph-Workflow/Ralph-Workflow), and [Agent Arena](https://github.com/Jackallink/agent-arena).
 
 These are research references, not claimed dependencies or code integrations. Any reuse of source code must respect its applicable license and attribution requirements.
 

@@ -1,5 +1,250 @@
 # Changelog
 
+## 2026-12-04
+
+- `peach/artifacts.py` — Record managed-copy completion and rollback intent, recover interrupted rollback, and anchor standalone artifact roots through their parent descriptors.
+- `peach/state.py` — Persist managed-copy rollback intent before sidecar recovery.
+- `tests/test_raw_log_expiry.py` — Cover interrupted rollback sidecar writes and standalone artifact directory substitution during open.
+- `tests/test_raw_log_expiry.py` — Cover interrupted reset of an already completed copy, followed by retry or expiry cleanup.
+- `tests/test_raw_log_expiry.py` — Cover standalone copy recovery after an interrupted rollback sidecar write.
+- `CHANGELOG.md` — Recorded the latest IP-01C repair.
+- `peach/artifacts.py` — Verify managed-copy destination identity through completion, reject pre-expiry cleanup evidence and mismatched copy cleanup fields, and open private control roots through their parent descriptors.
+- `peach/state.py` — Anchor control-directory initialization to a validated parent-relative descriptor.
+- `tests/test_raw_log_expiry.py` — Cover destination substitution after final verification, pre-expiry cleanup timestamps, and mismatched copy cleanup fields.
+- `tests/test_raw_log_expiry.py` — Cover destination substitution immediately after SQLite completion and pending rollback.
+- `tests/test_state_store.py` — Cover control-directory replacement between inspection and open.
+- `CHANGELOG.md` — Recorded the latest IP-01C review repairs.
+- `peach/artifacts.py` — Preserve pending cleanup timestamps, reject mismatched sidecar cleanup times, reconcile removed copy paths, close copy descriptors on wrapping failures, and recheck copy publication before completion.
+- `peach/artifacts.py` — Allow expired pending publication intent to be reconciled and remove its staging bytes without synthesizing SQLite raw evidence.
+- `peach/artifacts.py` — Reject raw publication timestamps after the durable run end during access and cleanup.
+- `peach/state.py` — Open the artifact directory relative to the retained control-directory descriptor.
+- `tests/test_raw_log_expiry.py` — Extend interrupted cleanup replay and cover a removed copy that remains on disk.
+- `tests/test_raw_log_expiry.py` — Cover cleanup of interrupted pending raw publication without a SQLite raw record.
+- `tests/test_raw_log_expiry.py` — Cover expired pending raw publication after SQLite registration has committed.
+- `tests/test_raw_log_expiry.py` — Use publication times preceding simulated end times and cover post-end publication evidence.
+- `tests/test_raw_log_expiry.py` — Cover substitution after initial managed-copy verification.
+- `tests/test_raw_log_expiry.py` — Check copy staging and existing-file descriptors close on fdopen failures.
+- `tests/test_raw_log_expiry.py` — Reject stale sidecar cleanup timestamps without deletion or normalization.
+- `tests/test_state_store.py` — Cover control-directory replacement during store initialization.
+- `tests/test_state_store.py` — Exercise the anchored VFS with an actual mismatched file descriptor.
+- `CHANGELOG.md` — Recorded the current review-finding repairs and regression coverage.
+- `peach/artifacts.py` — Allow replay when a completed copy's parent directory has already been removed.
+- `tests/test_raw_log_expiry.py` — Cover repeated cleanup after removal of an empty copy directory.
+- `CHANGELOG.md` — Recorded cleanup replay follow-up.
+- `peach/artifacts.py` — Replay staging cleanup for raw artifacts and copies already marked removed, preserving completed audit records.
+- `tests/test_raw_log_expiry.py` — Cover staging remnants after completed cleanup and idempotent replay.
+- `CHANGELOG.md` — Recorded completed-cleanup staging recovery.
+- `peach/state.py` — Qualify the loaded unix VFS with matching and mismatched inode opens instead of limiting SQLite to specific version numbers.
+- `tests/test_state_store.py` — Verify that VFS qualification rejects a mocked acceptance of mismatched inode evidence.
+- `CHANGELOG.md` — Recorded runtime SQLite VFS qualification.
+- `peach/state.py` — Permit the SQLite 3.45.1 unix VFS after exercising its opened-file layout and recovery tests on the Ubuntu system interpreter.
+- `CHANGELOG.md` — Recorded SQLite compatibility validation.
+- `peach/state.py` — Verify the SQLite unix VFS database descriptor against the pinned inode before accepting each open; fail closed on unsupported SQLite VFS versions.
+- `tests/test_state_store.py` — Cover temporary regular-file substitution during SQLite open.
+- `tests/test_state_store.py` — Check that a journal symlink cannot modify an external file.
+- `CHANGELOG.md` — Recorded the SQLite opened-inode verification follow-up.
+- `peach/state.py` — Preserve descriptor-relative SQLite database and journal paths with a no-follow VFS and validate the database identity on each connection.
+- `tests/test_state_store.py` — Exercise symlink substitution during SQLite open and journal placement after directory replacement.
+- `CHANGELOG.md` — Recorded descriptor-relative SQLite VFS hardening.
+- `tests/test_raw_log_expiry.py` — Cover direct lifecycle transition replay after a failed sidecar mirror write.
+- `tests/test_raw_log_expiry.py` — Cover rejection of sidecar copy publication ahead of SQLite.
+- `CHANGELOG.md` — Recorded direct transition recovery coverage.
+- `peach/artifacts.py` — Reconcile legacy anonymous copy staging when every copy in the directory belongs to an expired run; retain ambiguous staging when protected copies share the directory.
+- `tests/test_raw_log_expiry.py` — Cover legacy staging cleanup and protection of shared active-copy directories.
+- `CHANGELOG.md` — Recorded legacy staging reconciliation.
+- `peach/state.py` — Revalidate the database identity using no-follow descriptors before opening SQLite connections.
+- `tests/test_state_store.py` — Cover replacement of an initialized database by a symlink.
+- `CHANGELOG.md` — Recorded the database connection hardening follow-up.
+- `peach/artifacts.py` — Remove private incomplete raw staging files for expired digests during cleanup.
+- `tests/test_raw_log_expiry.py` — Cover removal of incomplete raw staging bytes after expiry.
+- `peach/artifacts.py` — Associate new copy staging entries with their copy IDs and remove them during expiry cleanup.
+- `tests/test_raw_log_expiry.py` — Cover expiry cleanup of attributed copy staging bytes.
+- `peach/artifacts.py` — Block cleanup when legacy anonymous copy staging entries require reconciliation.
+- `tests/test_raw_log_expiry.py` — Cover fail-closed cleanup for legacy copy staging entries.
+- `CHANGELOG.md` — Recorded the raw staging cleanup follow-up.
+- `peach/artifacts.py` — Reject sidecar cleanup or copy publication states ahead of SQLite, validate pending standalone raw records, and close duplicated descriptors when file wrapping fails.
+- `tests/test_raw_log_expiry.py` — Added regressions for sidecar-ahead cleanup, malformed pending standalone evidence, and descriptor wrapping failures.
+- `CHANGELOG.md` — Recorded the partial IP-01C review repair.
+- `peach/artifacts.py` — Reconcile interrupted publication hard links, reject multiply linked raw reads, and read the registry through a no-follow descriptor.
+- `peach/artifacts.py` — Reconcile raw and managed-copy timestamps, cleanup state, and IDs across SQLite and sidecar evidence; preserve copy creation times on retry.
+- `peach/artifacts.py` — Reject managed-copy paths that cross mount identities, malformed standalone lifecycle fields, nonterminal ended states, and cleanup evidence inconsistent with run state.
+- `peach/state.py` — Require terminal stages for run-end transitions and validate managed-copy publication status and retry metadata.
+- `tests/test_raw_log_expiry.py` — Added regressions for hard-link interruption, registry path swaps, metadata replay, attempt-less evidence, lifecycle stages, and mount crossing.
+- `tests/test_state_store.py` — Updated the unsupported-schema regression fixture to use schema version 3.
+- `peach/artifacts.py` — Require a durable lifecycle before raw publication, reject new raw evidence for ended runs, and use a pending registration marker to recover safely after SQLite/sidecar write interruptions.
+- `peach/state.py` — Reconcile the lifecycle sidecar from committed SQLite state before lifecycle transitions and idempotent end/resume retries.
+- `tests/test_raw_log_expiry.py` — Added exact retention-boundary, ended-publication, unknown-run, registration-retry, and lifecycle-mirror recovery regressions.
+- `peach/artifacts.py` — Anchor registry, digest, managed-copy and cleanup operations to the opened artifact-root descriptor; reject future replay timestamps and validate standalone raw metadata before cleanup; verify managed-copy bytes and file metadata after publication.
+- `tests/test_raw_log_expiry.py` — Added regressions for missing standalone cleanup metadata, future SQLite/sidecar cleanup evidence, live root-path substitution, and managed-copy destination substitution after publication.
+- `CHANGELOG.md` — Recorded the IP-01C repair and regression-test follow-up.
+- `CHANGELOG.md` — Recorded the IP-01C repair follow-up.
+- `CHANGELOG.md` — Recorded the artifact-root, cleanup-metadata, and post-publication verification follow-up.
+
+## 2026-12-03
+
+- `peach/state.py` — Added durable run end/resume lifecycle fields, raw-log evidence registration, schema-v1 replay migration, and 30-day cleanup coordination.
+- `peach/state.py` — Made ended runs terminal, blocked contradictory lifecycle transitions, and preserved end timestamps across completed transitions.
+- `peach/artifacts.py` — Added raw-log publication, active/resumable and post-end access enforcement, private managed copies, and replay-safe interruption cleanup.
+- `peach/artifacts.py` — Rejects date-only or naive end timestamps, validates contradictory lifecycle flags, reconciles stale attempt evidence, and performs no-follow managed-copy cleanup.
+- `peach/state.py` — Rejects terminal-stage lifecycle contradictions and serializes lifecycle transitions with copy publication and cleanup.
+- `peach/artifacts.py` — Made standalone lifecycle setters terminal and immutable, reconciled SQLite and sidecar raw evidence strictly, preserved retry attempt metadata, and serialized copy/cleanup operations.
+- `peach/state.py` — Migrated v1 terminal runs from stage and terminal audit history, preserving valid end times or blocking uncertain terminal runs.
+- `peach/artifacts.py` — Enforced stage/flag consistency, exact attempt-ID reconciliation, and single-owner managed-parent descriptor cleanup.
+- `peach/state.py` — Made v1 terminal migration irreversible across later pause events and authoritative on the newest terminal event; rejected future end timestamps at recording and migration.
+- `peach/artifacts.py` — Added strict sidecar digest reconciliation and unlock-safe lock-descriptor closure.
+- `peach/state.py` — Initialized migration terminal-event evidence before audit lookup and migrates terminal stages without audit rows as ended/non-resumable with unknown end time.
+- `peach/artifacts.py` — Reconciled sidecar managed-copy IDs against lookup keys and SQLite copy records.
+- `peach/artifacts.py` — Serialized raw publication and registration with cleanup/lifecycle locks, rejecting expired publication and preventing cleanup from accepting future caller clocks.
+- `tests/test_raw_log_expiry.py` — Added active/resumable, expiry, invalid-end-time, interruption retry, audit-retention, stale-evidence, repeated-operation, and primary-workspace regression coverage.
+- `tests/test_raw_log_expiry.py` — Added review regressions for terminal resumes, contradictory flags, strict timestamps, parent-symlink replacement, and partial copy/raw unlink retries.
+- `tests/test_raw_log_expiry.py` — Added second-round regressions for terminal stages, standalone lifecycle immutability, missing SQLite evidence, retry metadata, copy/end/cleanup races, and partial-cleanup audit history.
+- `tests/test_raw_log_expiry.py` — Added cleanup/publication race and future cleanup clock regressions.
+- `tests/test_state_store.py` — Updated the unsupported-schema fixture to reserve the new lifecycle schema version.
+- `CHANGELOG.md` — Recorded the IP-01C raw-log lifecycle implementation and directly related test updates.
+
+- `peach/workspace.py` — Bound bootstrap imports to sealed owner approvals, revalidated index and attribute state during exact-result recovery, and rejected file mode or metadata drift.
+- `tests/test_state_workspace.py` — Added approval-seal, exact-result recovery, executable-mode, `.gitattributes`, synthetic mountinfo, linked-worktree-source, and optional bind-mount regression coverage.
+- `CHANGELOG.md` — Recorded the IP-01B independent review fixes and review-finding closures.
+
+- `AGENTS.md` — Clarified the requirement for detailed, understandable docstrings and comments.
+- `CHANGELOG.md` — Recorded the project comment guidance update.
+
+- `peach/state.py` — Expanded class, method and transaction comments to explain state versions, auditing and recovery.
+- `peach/artifacts.py` — Explained private storage, digest checks, staging and atomic publication in docstrings and comments.
+- `CHANGELOG.md` — Recorded the IP-01A code explanation updates.
+
+- `pyproject.toml` — Added Python package metadata and a setuptools build for PEACH with no runtime dependencies.
+- `peach/state.py` — Added versioned SQLite workflow state and atomic audit events with duplicate-command and stale-state checks.
+- `peach/artifacts.py` — Added private SHA-256 artifact storage with atomic publication, verified reads, and safe retries after interruption.
+- `tests/test_state_store.py` — Added SQLite rollback and reopen checks, artifact interruption and retry checks, and privacy and digest validation checks.
+- `CHANGELOG.md` — Recorded the IP-01A storage foundation and its tests.
+
+- `docs/IMPLEMENTATION_PLAN_INDEPENDENT_REVIEW_20261203.md` — Independently reviewed the implementation-plan snapshot, execution slices, dependency graph, bootstrap and self-hosting cutoffs, promotion recovery, qualification gates, and owner-confirmation readiness.
+- `CHANGELOG.md` — Recorded the independent implementation-plan review and its changelog entry.
+
+- `docs/IMPLEMENTATION_PLAN_20261203.md` — Divided larger milestones into bounded execution steps for individual GPT-6 Luna sessions. Specified the input brief, cumulative checks, and evidence handoff for each slice.
+- `CHANGELOG.md` — Recorded the implementation plan's session-sized breakdown.
+
+- `docs/IMPLEMENTATION_PLAN_20261203.md` — Set the qualified bootstrap cutoff, the first supervised self-hosted step, and PEACH execution through final acceptance. Defined runner promotion, recovery, and the independent review handoff.
+- `CHANGELOG.md` — Recorded the implementation plan.
+
+- `docs/PROJECT_CONTEXT.md` — Recorded the owner's requirement for exact self-hosting step boundaries and a planning handoff covering entry evidence, continued self-iteration and runner promotion/recovery.
+- `CHANGELOG.md` — Recorded the self-iteration planning clarification.
+
+- `docs/PROJECT_CONTEXT.md` — Recorded the verified design-review PASS, planning readiness, finding dispositions and next planning handoff.
+- `CHANGELOG.md` — Recorded the post-design-review context update.
+
+- `docs/SYSTEM_DESIGN_INDEPENDENT_REVIEW_20261203.md` — Independently reviewed the A-03 system design, baseline persistence, staged gates, recovery contracts and implementation-planning readiness.
+- `CHANGELOG.md` — Recorded the independent system-design review and its changelog entry.
+- `docs/SYSTEM_DESIGN_20261203.md` — Designed the A-03 baseline workflow, evidence and recovery contracts, qualification gates, and independent review handoff.
+- `docs/PROJECT_CONTEXT.md` — Recorded the design draft, open qualification obligations and next independent review.
+- `CHANGELOG.md` — Recorded the system design and context update.
+
+- `docs/FEASIBILITY_REVIEW.md` — Corrected the IR-01 acceptance wording and clarified the RR-01 raw-log history boundary while retaining pending history decisions.
+- `README.md` — Corrected the requirements link and added Agent Arena to the research references for RIR-03.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Recorded the documentary corrections and retained B-03 and DC-01 for owner decision.
+- `docs/PROJECT_CONTEXT.md` — Updated the handover to reflect the IR-01 and RR-01 wording corrections.
+- `CHANGELOG.md` — Recorded the IR-01, RR-01 and RIR-03 corrections.
+- `docs/PROJECT_REQUIREMENTS.md` — Persisted the approved, unchanged requirements blob in commit `3aa40f4` for PBD-01.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Recorded the PBD-01 baseline commit and pending independent verification.
+- `docs/PROJECT_CONTEXT.md` — Recorded the PBD-01 baseline commit and pending independent verification.
+- `CHANGELOG.md` — Recorded the baseline persistence.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Recorded the independent blocker-closure verdict and the remaining PBD-01 and PBD-02 obligations.
+- `docs/PROJECT_CONTEXT.md` — Updated the handover for V-05 PASS, independent design readiness, and the outstanding findings.
+- `CHANGELOG.md` — Recorded the readiness and context updates.
+- `docs/PRE_DESIGN_BLOCKER_INDEPENDENT_REVIEW_20261203.md` — Added the independent pre-design blocker closure review with PASS evidence verdict and READY FOR SYSTEM DESIGN readiness verdict.
+- `CHANGELOG.md` — Recorded the 20261203 independent blocker closure review.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Closed V-05 as PASS after trusted-folder initial/resume probes confirmed native-sandbox protection with maximum enabled tools.
+- `docs/TECHNICAL_VALIDATION_PLAN.md` — Marked V-05 PASS and removed it from the system-design blocker list.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Recorded all pre-design technical gates as passed and queued independent readiness reassessment.
+- `docs/HUMAN_DECISIONS.md` — Recorded the native-sandbox-first decision and updated the design-gate evidence.
+- `CHANGELOG.md` — Recorded V-05 closure and the independent readiness reassessment handoff.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Added actual-repository Copilot native-sandbox evidence, project-policy scope, and initial/resume results.
+- `docs/TECHNICAL_VALIDATION_PLAN.md` — Recorded the Owner's native-sandbox-first decision, user-level policy requirement, and remaining production-role evidence.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Updated V-05 with the validated native boundary and remaining user-level policy lifecycle checks.
+- `docs/HUMAN_DECISIONS.md` — Recorded the Owner's native-sandbox-first path decision with outer Bubblewrap as fallback.
+- `CHANGELOG.md` — Recorded the V-05 native-sandbox repository-path probe.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Recorded the selected outer Bubblewrap path's nested namespace failure and the unverified Copilot login-state boundary for outer-only runs.
+- `docs/TECHNICAL_VALIDATION_PLAN.md` — Updated V-05 with the isolation-path decision now required.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Updated the V-05 blocker to require an Owner-selected viable isolation path before production-role checks.
+- `CHANGELOG.md` — Recorded the V-05 outer Bubblewrap combination finding.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Added Copilot sandbox resume evidence and an actual-repository startup check; clarified the remaining saved-trust and production-launcher gap.
+- `docs/TECHNICAL_VALIDATION_PLAN.md` — Updated V-05 for native sandbox resume evidence.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Updated the remaining V-05 production-launcher blocker.
+- `CHANGELOG.md` — Recorded the V-05 resume and actual-repository checks.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Recorded successful native Copilot sandbox checks for protected paths, subprocesses, scratch writes, and file-edit denials; documented remaining production-role evidence.
+- `docs/TECHNICAL_VALIDATION_PLAN.md` — Updated V-05 with the native sandbox results and remaining role-specific checks.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Updated V-05 evidence and remaining blockers after the native sandbox test.
+- `CHANGELOG.md` — Recorded the V-05 native sandbox verification.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Completed V-06 with a persistent Ubuntu guest reboot/power-cycle probe and documented its remaining scope limits.
+- `docs/TECHNICAL_VALIDATION_PLAN.md` — Marked V-06 PASS with links to the process and guest-reboot evidence.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Resolved V-06 and recorded V-05 as the remaining pre-design technical blocker.
+- `CHANGELOG.md` — Recorded V-06 completion.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Recorded the installed QEMU/libvirt versions and the remaining KVM device and privilege blocker for V-06.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Updated the V-06 environment prerequisite.
+- `CHANGELOG.md` — Recorded the post-installation V-06 check.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Recorded the V-06 probe rerun and the absence of local disposable VM capability for a real reboot test.
+- `docs/TECHNICAL_VALIDATION_PLAN.md` — Updated V-06 with the rerun and its disposable host requirement.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Documented the remaining V-06 environment blocker.
+- `CHANGELOG.md` — Recorded the V-06 continuation.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Added the Copilot Bash write-denial test under the external read-only Bubblewrap boundary and documented the native shell runner limitation.
+- `docs/TECHNICAL_VALIDATION_PLAN.md` — Updated V-05 to include the Bash probe.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Updated the V-05 remaining evidence.
+- `CHANGELOG.md` — Recorded the Bash boundary test.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Added the live Copilot Reviewer file-tool test, protected-path denials, allowed scratch write, and unavailable shell runner evidence.
+- `docs/TECHNICAL_VALIDATION_PLAN.md` — Updated V-05 with the live tool test status and shell runner limitation.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Updated V-05 partial resolution and remaining boundary checks.
+- `CHANGELOG.md` — Recorded the live V-05 test.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Recorded the authenticated Copilot model, reasoning setting, subscription preflight, and successful synthetic request.
+- `docs/TECHNICAL_VALIDATION_PLAN.md` — Updated V-01 to PASS.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Closed V-01 and retained the other design gates.
+- `docs/HUMAN_DECISIONS.md` — Updated the status of the authorized V-01 requests.
+- `CHANGELOG.md` — Recorded the Copilot validation.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Recorded the Copilot authentication preflight retry after the owner's login.
+- `CHANGELOG.md` — Recorded the Copilot preflight retry.
+- `docs/HUMAN_DECISIONS.md` — Recorded the owner's confirmation of the Copilot validation model.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Recorded the Copilot ACP authentication preflight and its isolation limitation.
+- `docs/TECHNICAL_VALIDATION_PLAN.md` — Updated the V-01 validation status.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Updated the remaining V-01 blocker.
+- `CHANGELOG.md` — Recorded the Copilot validation update.
+- `docs/HUMAN_DECISIONS.md` — Recorded the model condition for the authorized V-01 sample.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Recorded the completed Codex GPT-6 Luna subscription test and remaining Copilot evidence.
+- `docs/TECHNICAL_VALIDATION_PLAN.md` — Updated the V-01 execution status.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Updated V-01 to partially resolved.
+- `CHANGELOG.md` — Recorded the V-01 Codex validation updates.
+- `docs/HUMAN_DECISIONS.md` — Recorded the owner's A-03 approval of the complete, hash-pinned requirements baseline.
+- `docs/REQUIREMENTS_CHANGE_LOG.md` — Recorded the approved baseline and the trigger for the remaining A-02 decision.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Closed A-03 and recorded the three open pre-design validation gates.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Updated the requirements approval status and remaining actions.
+- `CHANGELOG.md` — Recorded the A-03 approval updates.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Recorded pre-design results for V-01, V-05, and V-06, including authorization boundaries, observed results, and reproducible probes. Used the exact filename requested.
+- `docs/TECHNICAL_VALIDATION_PLAN.md` — Updated the status and evidence links for the three pre-design validations.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Recorded the four unresolved pre-design blockers, their closure criteria, and the effect of the candidate requirements on the stale IR-01 wording.
+- `CHANGELOG.md` — Recorded the pre-design validation and readiness updates.
+- `AGENTS.md` — Added a rule to include a `YYYYMMDD` creation date in each new documentation filename.
+- `CHANGELOG.md` — Recorded the documentation filename rule.
+- `docs/FEASIBILITY_INDEPENDENT_REVIEW.md` — Added the independent audit of the technical feasibility review: requirement traceability, claim verification, harness/classification corrections, reliability, human-in-the-loop, security, reference-project research, risk, MVP, validation, and independent verdicts. The filename follows an explicit task instruction and therefore omits the `YYYYMMDD` suffix required by `AGENTS.md`.
+- `CHANGELOG.md` — Recorded the independent feasibility audit.
+- `docs/FEASIBILITY_REVIEW.md` — Revised the feasibility assessment after independent audit. Restored baseline acceptance and release requirements, incorporated verified harness evidence, and clarified isolation, regression, recovery and validation gates.
+- `docs/FEASIBILITY_FINDINGS_RESOLUTION.md` — Recorded dispositions and remaining gates for IR-01 through IR-18. Used the exact filename requested for this deliverable.
+- `docs/FEASIBILITY_INDEPENDENT_REVIEW.md` — Appended Round 2: independent re-review of the revised assessment and resolution record, with per-finding verification (17 CLOSED, IR-01 PARTIALLY CLOSED), disputed/deferred assessment, regression checks (RR-01), outstanding validation gates, human decisions, and updated quality and project verdicts.
+- `CHANGELOG.md` — Recorded the Round 2 re-review.
+- `CHANGELOG.md` — Recorded the feasibility revision and finding resolutions.
+- `docs/FEASIBILITY_REVIEW.md` — Recorded 14 owner decisions on step acceptance, release scope, provider use, logging, recovery and worktree defaults. Distinguished confirmed policies from pending qualification and spending authorization.
+- `docs/FEASIBILITY_FINDINGS_RESOLUTION.md` — Updated affected audit dispositions and remaining validation gates after the owner decisions.
+- `CHANGELOG.md` — Recorded the owner decisions and audit disposition updates.
+- `docs/HUMAN_DECISIONS.md` — Consolidated confirmed and pending decisions, proposed requirement refinements, and validation and readiness gates from the Round 2 feasibility review. Used the exact filename requested for the decision register.
+- `CHANGELOG.md` — Recorded the human decision register.
+- `docs/HUMAN_DECISIONS.md` — Recorded the A-01 choice to use the current local accounts for a paid qualification, with the combined spending cap and currency pending.
+- `CHANGELOG.md` — Recorded the A-01 decision update.
+- `docs/HUMAN_DECISIONS.md` — Recorded the owner's subscription clarification and the subscription-only authorization for A-01. Updated billing preflight evidence and kept V-01 pending.
+- `CHANGELOG.md` — Recorded the A-01 subscription clarification.
+- `docs/PROJECT_REQUIREMENTS.md` — Incorporated confirmed owner decisions, clarified step acceptance and recovery, and recorded MVP, 1.0 and deferred scope.
+- `docs/REQUIREMENTS_CHANGE_LOG.md` — Recorded original and revised requirements, approved decision mappings, and proposals still pending. Used the exact filename requested.
+- `docs/TECHNICAL_VALIDATION_PLAN.md` — Consolidated pending capability checks, minimum evidence and readiness gates. Used the exact filename requested.
+- `docs/SYSTEM_DESIGN_READINESS.md` — Assessed Round 2 conditions and remaining design blockers. Used the exact filename requested.
+- `CHANGELOG.md` — Recorded the requirements refinement and readiness documents.
+
 ## 2026-12-02
 
 - `.gitignore` — Added common Python ignores for caches, virtual environments, build artifacts, and editor files.
