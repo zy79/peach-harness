@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-05
+
+- `peach/plan.py` — Added source-ordered Markdown plan mapping with stable item IDs, UTF-8 source spans, explicit dependencies, checks, criteria, gates, and dispatchable-row selection. Preserved escaped table-cell source text, mapped standalone-step fields and dependency ranges, excluded gate IDs as task IDs, and surfaced malformed or ambiguous structures. Kept confirmation and drift handling out of IP-02A.
+- `tests/test_plan_mapping.py` — Added coverage for nested bilingual lists, compact and escaped-pipe tables, ambiguous dependencies, gate-ID rejection, malformed tables and checkboxes, linked standalone fields, and the actual plan's milestone, execution-row, and standalone-step selection.
+- `tests/fixtures/plan_mapping_nested_20261205.md` — Added nested bilingual list, criterion, check, human-gate, and fenced-context input for mapping tests.
+- `tests/fixtures/plan_mapping_table_20261205.md` — Added explicitly designated execution rows with dependency, check, criterion, and owner-gate fields.
+- `tests/fixtures/plan_mapping_ambiguous_20261205.md` — Added unsupported and missing dependency references plus a later unmarked table to verify dispatch declarations stay scoped.
+- `CHANGELOG.md` — Recorded the IP-02A plan source-mapping implementation and fixtures.
+
 ## 2026-12-04
 
 - `peach/artifacts.py` — Record managed-copy completion and rollback intent, recover interrupted rollback, and anchor standalone artifact roots through their parent descriptors.
