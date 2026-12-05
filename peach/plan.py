@@ -1,4 +1,4 @@
-"""Source-linked interpretation of Markdown implementation plans.
+"""Source-linked interpretation, confirmation, and drift checks for plans.
 
 This module extracts Markdown blocks, ordered tasks, checks, criteria,
 dependencies, and gates without approving an interpretation. Only execution
@@ -6,16 +6,23 @@ rows explicitly designated by their table header or surrounding declaration,
 and standalone headings named by an explicit declaration, are dispatchable.
 Ambiguous inputs remain visible in :class:`PlanMapping.ambiguities`.
 
-The mapper intentionally does not persist owner confirmation, compare plan
-revisions, or preview drift; those behaviors belong to the later IP-02B slice.
+Confirmed plans are sealed as immutable artifacts. Drift previews retain exact
+before/after item links, while only a mapping whose parsed meaning is unchanged
+may carry its execution revision forward without a new owner confirmation.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import re
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
+from datetime import UTC, datetime
+from difflib import SequenceMatcher
+from pathlib import Path
 from typing import Callable, Iterable
+
+from .artifacts import ArtifactStore
 
 
 _PLAN_ID_RE = re.compile(r"\b[A-Z][A-Z0-9]*-\d+[A-Z]?(?:\.\d+)*\b")
@@ -29,6 +36,7 @@ _STANDALONE_FIELD_RE = re.compile(
 _FENCE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
 _TABLE_SEPARATOR_RE = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$")
 _SpanFactory = Callable[..., "SourceSpan"]
+_PARSER_VERSION = 2
 
 
 @dataclass(frozen=True)
@@ -144,6 +152,101 @@ class PlanMapping:
         raise KeyError(item_id)
 
 
+class PlanConfirmationError(ValueError):
+    """A proposed plan cannot be safely confirmed for execution."""
+
+
+class MissingPlanReferenceError(PlanConfirmationError):
+    """A dependency names an item that is absent from the source mapping."""
+
+
+class DependencyCycleError(PlanConfirmationError):
+    """The mapped plan contains a dependency cycle."""
+
+
+class StalePlanSourceError(PlanConfirmationError):
+    """A mapping proposal no longer describes the exact source being approved."""
+
+
+@dataclass(frozen=True)
+class ConfirmedPlan:
+    """An owner-confirmed mapping and its exact source revisions.
+
+    ``approval_source`` and ``approval_mapping`` never change after explicit
+    confirmation. ``source`` and ``mapping`` advance only for parser-proven
+    presentation changes. ``execution_revision`` stays bound to the approved
+    interpretation; ``source_revision`` identifies the latest observed bytes.
+    ``artifact_digest`` is the durable reference required to reopen this record.
+    """
+
+    approval_source: str
+    approval_mapping: PlanMapping
+    source: str
+    mapping: PlanMapping
+    approved_source_revision: str
+    source_revision: str
+    execution_revision: str
+    confirmed_by: str
+    confirmed_at: str
+    source_path: str
+    presentation_revisions: tuple[str, ...]
+    previous_record_digest: str | None
+    artifact_digest: str
+
+
+@dataclass(frozen=True)
+class DriftEvidence:
+    """One exact source excerpt or mapped field relevant to a drift preview."""
+
+    revision: str
+    item_id: str | None
+    field: str
+    text: str
+    source_span: SourceSpan
+
+
+@dataclass(frozen=True)
+class DriftItem:
+    """A directly changed item or an unchanged item affected downstream."""
+
+    item_id: str
+    change: str
+    before: PlanItem | None
+    after: PlanItem | None
+
+
+@dataclass(frozen=True)
+class PlanDriftPreview:
+    """A classified source change with affected items and source evidence."""
+
+    status: str
+    previous_source_revision: str
+    current_source_revision: str | None
+    execution_revision: str
+    can_carry_execution_revision: bool
+    owner_reconciliation_required: bool
+    affected_items: tuple[DriftItem, ...]
+    evidence: tuple[DriftEvidence, ...]
+    unresolved_ambiguities: tuple[Ambiguity, ...]
+    reason: str
+
+    @property
+    def affected_item_ids(self) -> tuple[str, ...]:
+        """Return affected stable mapping IDs in source order."""
+
+        return tuple(item.item_id for item in self.affected_items)
+
+
+class PlanReconciliationRequired(RuntimeError):
+    """A changed plan must be reconciled by its owner before progression."""
+
+    def __init__(self, preview: PlanDriftPreview) -> None:
+        self.preview = preview
+        super().__init__(
+            f"Plan source requires owner reconciliation: {preview.status}"
+        )
+
+
 @dataclass(frozen=True)
 class _Cell:
     """A parsed table cell and its source range."""
@@ -157,6 +260,15 @@ class _Draft:
     """Mutable parser record finalized after table and heading classification."""
 
     item: PlanItem
+
+
+@dataclass(frozen=True)
+class _MarkdownStructure:
+    """One structural Markdown token and the exact source line it occupies."""
+
+    identity: tuple[object, ...]
+    signature: tuple[object, ...]
+    source_span: SourceSpan
 
 
 def map_plan(source: str) -> PlanMapping:
@@ -183,6 +295,10 @@ def map_plan(source: str) -> PlanMapping:
 
     if not isinstance(source, str):
         raise TypeError("Plan source must be text")
+    try:
+        source_bytes = _encode_source(source)
+    except PlanConfirmationError as error:
+        raise ValueError(str(error)) from error
 
     lines = source.splitlines(keepends=True)
     if source and not lines:
@@ -751,9 +867,1418 @@ def map_plan(source: str) -> PlanMapping:
         raise RuntimeError("Plan parser produced items out of source order")
 
     return PlanMapping(
-        source_digest=hashlib.sha256(source.encode("utf-8")).hexdigest(),
+        source_digest=_bytes_digest(source_bytes),
         items=items,
         ambiguities=tuple(ambiguities),
+    )
+
+
+def confirm_plan(
+    source: str | bytes,
+    mapping: PlanMapping,
+    artifacts: ArtifactStore,
+    *,
+    confirmed_by: str,
+    source_path: str | Path,
+    confirmed_at: datetime | str | None = None,
+) -> ConfirmedPlan:
+    """Validate and persist an explicit owner confirmation of one source map.
+
+    The caller must verify that ``confirmed_by`` is the authorized Owner and
+    must present the exact source mapping for approval. This function rejects
+    a proposal made against different bytes, unresolved ambiguity, missing
+    references, dependency cycles, and dependencies that contradict source
+    order. It stores both the original source and the exact serialized mapping
+    in the private content-addressed artifact store, so the digest can reopen
+    the approval after process restart.
+
+    Args:
+        source: Exact UTF-8 Markdown text or raw UTF-8 bytes used to create
+            ``mapping``. Raw bytes preserve the original newline convention.
+        mapping: The source-linked proposal reviewed by the Owner.
+        artifacts: The private artifact store used for durable persistence.
+        confirmed_by: Verified Owner identity for the audit record.
+        source_path: Authoritative source path, stored as a canonical absolute
+            path and rechecked whenever the confirmation is reopened.
+        confirmed_at: Optional timezone-aware confirmation time for replay.
+
+    Returns:
+        The immutable approved record, including its artifact digest.
+
+    Raises:
+        StalePlanSourceError: If the mapping no longer describes ``source``.
+        PlanConfirmationError: If the map remains ambiguous or unsafe.
+    """
+
+    if isinstance(source, bytes):
+        try:
+            source = source.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise PlanConfirmationError(
+                "Plan source must contain valid UTF-8 bytes"
+            ) from error
+    elif not isinstance(source, str):
+        raise TypeError("Plan source must be text or UTF-8 bytes")
+    source_bytes = _encode_source(source)
+    if not isinstance(mapping, PlanMapping):
+        raise TypeError("Expected a PlanMapping")
+    owner = confirmed_by.strip() if isinstance(confirmed_by, str) else ""
+    if not owner:
+        raise ValueError("An explicit Owner identity is required")
+    fresh_mapping = map_plan(source)
+    if mapping.source_digest != fresh_mapping.source_digest or mapping != fresh_mapping:
+        raise StalePlanSourceError(
+            "The proposed mapping does not describe the exact source being confirmed"
+        )
+    try:
+        canonical_path = Path(source_path).resolve(strict=True)
+        path_source = canonical_path.read_bytes()
+    except (OSError, RuntimeError) as error:
+        raise PlanConfirmationError(
+            f"Authoritative plan source cannot be resolved and read: {error}"
+        ) from error
+    if path_source != source_bytes:
+        raise StalePlanSourceError(
+            "The authoritative path does not contain the source being confirmed"
+        )
+    _validate_dependency_graph(mapping)
+    if mapping.ambiguities:
+        codes = ", ".join(dict.fromkeys(item.code for item in mapping.ambiguities))
+        raise PlanConfirmationError(
+            f"Resolve plan mapping ambiguities before confirmation: {codes}"
+        )
+
+    timestamp = _confirmation_timestamp(confirmed_at)
+    source_revision = _source_digest(source)
+    initial = ConfirmedPlan(
+        approval_source=source,
+        approval_mapping=mapping,
+        source=source,
+        mapping=mapping,
+        approved_source_revision=source_revision,
+        source_revision=source_revision,
+        execution_revision=source_revision,
+        confirmed_by=owner,
+        confirmed_at=timestamp,
+        source_path=str(canonical_path),
+        presentation_revisions=(),
+        previous_record_digest=None,
+        artifact_digest="",
+    )
+    return _persist_confirmed_plan(initial, artifacts)
+
+
+def _load_confirmed_plan_record(
+    artifacts: ArtifactStore, artifact_digest: str
+) -> ConfirmedPlan:
+    """Decode and validate the immutable confirmation record itself.
+
+    The referenced artifact is verified by SHA-256 before parsing. Both saved
+    mappings are then recomputed from their exact source strings and compared
+    with the stored records, preventing a restart from trusting a mismatched
+    or incomplete source map.
+
+    Args:
+        artifacts: The same private artifact store used at confirmation.
+        artifact_digest: Digest returned by :func:`confirm_plan` or
+            :func:`refresh_confirmed_plan`.
+
+    Returns:
+        The confirmed mapping and the latest safely carried presentation.
+
+    Raises:
+        ValueError: If the artifact or any revision metadata is inconsistent.
+    """
+
+    try:
+        payload = json.loads(artifacts.read(artifact_digest).decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError("Confirmed plan artifact is not valid UTF-8 JSON") from error
+    if not isinstance(payload, dict) or payload.get("schema") != "peach-plan-1":
+        raise ValueError("Unsupported confirmed plan artifact schema")
+    if payload.get("parser_version") != _PARSER_VERSION:
+        raise ValueError("Confirmed plan uses an unsupported parser version")
+
+    approval_source = payload.get("approval_source")
+    source = payload.get("source")
+    if not isinstance(approval_source, str) or not isinstance(source, str):
+        raise ValueError("Confirmed plan artifact is missing its exact source")
+    try:
+        _encode_source(approval_source)
+        _encode_source(source)
+    except PlanConfirmationError as error:
+        raise ValueError("Confirmed plan source is not valid UTF-8 text") from error
+    approval_mapping = map_plan(approval_source)
+    mapping = map_plan(source)
+    if payload.get("approval_mapping") != _mapping_payload(approval_mapping):
+        raise ValueError("Stored approval mapping does not match its source")
+    if payload.get("mapping") != _mapping_payload(mapping):
+        raise ValueError("Stored current mapping does not match its source")
+    _validate_dependency_graph(approval_mapping)
+    _validate_dependency_graph(mapping)
+    if approval_mapping.ambiguities or mapping.ambiguities:
+        raise ValueError("Confirmed plan artifact contains unresolved ambiguity")
+    if not _same_plan_meaning(
+        approval_mapping, approval_source, mapping, source
+    ):
+        raise ValueError("Carried source changed the approved plan meaning")
+
+    approved_revision = payload.get("approved_source_revision")
+    source_revision = payload.get("source_revision")
+    execution_revision = payload.get("execution_revision")
+    if approved_revision != _source_digest(approval_source):
+        raise ValueError("Confirmed plan approval revision does not match its source")
+    if source_revision != _source_digest(source):
+        raise ValueError("Confirmed plan current revision does not match its source")
+    if execution_revision != approved_revision:
+        raise ValueError("Confirmed plan execution revision is not its approved base")
+
+    presentation_revisions = payload.get("presentation_revisions")
+    if not isinstance(presentation_revisions, list) or any(
+        not _is_sha256_digest(item) for item in presentation_revisions
+    ):
+        raise ValueError("Confirmed plan has invalid presentation revision history")
+    if presentation_revisions:
+        if presentation_revisions[-1] != source_revision:
+            raise ValueError("Presentation history does not end at the current source")
+    elif source_revision != approved_revision:
+        raise ValueError("Changed source has no presentation carry-forward record")
+
+    confirmed_by = payload.get("confirmed_by")
+    confirmed_at = payload.get("confirmed_at")
+    source_path = payload.get("source_path")
+    previous_digest = payload.get("previous_record_digest")
+    if not isinstance(confirmed_by, str) or not confirmed_by.strip():
+        raise ValueError("Confirmed plan has no Owner identity")
+    if not isinstance(confirmed_at, str) or not confirmed_at:
+        raise ValueError("Confirmed plan has no confirmation timestamp")
+    if _confirmation_timestamp(confirmed_at) != confirmed_at:
+        raise ValueError("Confirmed plan timestamp is not in canonical UTC form")
+    if (
+        not isinstance(source_path, str)
+        or not Path(source_path).is_absolute()
+    ):
+        raise ValueError("Confirmed plan source path must be absolute")
+    if previous_digest is not None and not _is_sha256_digest(previous_digest):
+        raise ValueError("Confirmed plan previous-record reference is invalid")
+
+    return ConfirmedPlan(
+        approval_source=approval_source,
+        approval_mapping=approval_mapping,
+        source=source,
+        mapping=mapping,
+        approved_source_revision=approved_revision,
+        source_revision=source_revision,
+        execution_revision=execution_revision,
+        confirmed_by=confirmed_by,
+        confirmed_at=confirmed_at,
+        source_path=source_path,
+        presentation_revisions=tuple(presentation_revisions),
+        previous_record_digest=previous_digest,
+        artifact_digest=artifact_digest,
+    )
+
+
+def load_confirmed_plan(
+    artifacts: ArtifactStore, artifact_digest: str
+) -> ConfirmedPlan:
+    """Reopen a persisted confirmation and recheck its authoritative path.
+
+    An unchanged path returns the stored confirmation. A formatting-only path
+    change is safely carried forward and published as a new record. Substantive,
+    uncertain, partial, deleted, or unreadable sources raise
+    :class:`PlanReconciliationRequired` with the source-linked preview.
+    """
+
+    confirmed = _load_confirmed_plan_record(artifacts, artifact_digest)
+    preview = preview_plan_source_path(confirmed)
+    if preview.status == "unchanged":
+        return confirmed
+    if preview.status == "formatting_only" and preview.can_carry_execution_revision:
+        current_source = Path(confirmed.source_path).read_bytes()
+        return _carry_forward_presentation(confirmed, current_source, artifacts)
+    raise PlanReconciliationRequired(preview)
+
+
+def preview_plan_drift(
+    confirmed: ConfirmedPlan, current_source: str | bytes | None
+) -> PlanDriftPreview:
+    """Classify a new plan snapshot and show its affected source evidence.
+
+    ``None`` means the authoritative source has been deleted. Invalid UTF-8,
+    parser ambiguities, and partial byte-prefix writes are surfaced without
+    interpreting them. A formatting-only result is emitted only when every
+    mapped item, dependency, check, criterion, gate, source order, and retained
+    context block is identical apart from source spans and the raw digest.
+
+    Args:
+        confirmed: Previously persisted and revalidated Owner confirmation.
+        current_source: Current exact UTF-8 source, raw UTF-8 bytes, or ``None``
+            when the authoritative source no longer exists.
+
+    Returns:
+        A preview with direct and downstream affected items and their source
+        excerpts. Only ``formatting_only`` can carry the execution revision.
+    """
+
+    if current_source is None:
+        return _deleted_source_preview(confirmed)
+    if isinstance(current_source, bytes):
+        raw = current_source
+        try:
+            source = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            return _unreadable_source_preview(
+                confirmed,
+                _bytes_digest(raw),
+                "The current source is not valid UTF-8 and cannot be mapped.",
+            )
+    elif isinstance(current_source, str):
+        source = current_source
+        try:
+            raw = _encode_source(source)
+        except PlanConfirmationError:
+            return _unreadable_source_preview(
+                confirmed,
+                None,
+                "The current source contains text that cannot be encoded as UTF-8.",
+            )
+    else:
+        raise TypeError("Current plan source must be text, bytes, or None")
+
+    revision = _bytes_digest(raw)
+    if revision == confirmed.source_revision:
+        return PlanDriftPreview(
+            status="unchanged",
+            previous_source_revision=confirmed.source_revision,
+            current_source_revision=revision,
+            execution_revision=confirmed.execution_revision,
+            can_carry_execution_revision=False,
+            owner_reconciliation_required=False,
+            affected_items=(),
+            evidence=(),
+            unresolved_ambiguities=(),
+            reason="The authoritative source bytes match the current revision.",
+        )
+
+    current_mapping = map_plan(source)
+    if _same_plan_meaning(
+        confirmed.mapping, confirmed.source, current_mapping, source
+    ):
+        return PlanDriftPreview(
+            status="formatting_only",
+            previous_source_revision=confirmed.source_revision,
+            current_source_revision=revision,
+            execution_revision=confirmed.execution_revision,
+            can_carry_execution_revision=True,
+            owner_reconciliation_required=False,
+            affected_items=(),
+            evidence=(),
+            unresolved_ambiguities=(),
+            reason=(
+                "The parsed source map is identical; only raw presentation bytes "
+                "and source spans changed."
+            ),
+        )
+
+    prior_raw = confirmed.source.encode("utf-8")
+    direct = _direct_item_changes(
+        confirmed.mapping,
+        current_mapping,
+        confirmed.source,
+        source,
+    )
+    if len(raw) < len(prior_raw) and prior_raw.startswith(raw):
+        status = "partial"
+        reason = (
+            "The current source is a strict byte prefix of the persisted source; "
+            "it may be an incomplete write."
+        )
+    elif current_mapping.ambiguities:
+        status = "uncertain"
+        reason = (
+            "The changed source contains parser or dependency ambiguity; an "
+            "Owner must resolve its interpretation."
+        )
+    else:
+        status = "substantive"
+        reason = (
+            "Mapped plan meaning, structure, order, dependencies, checks, "
+            "criteria, gates, or retained context changed."
+        )
+
+    affected = _affected_items(
+        confirmed.mapping,
+        current_mapping,
+        direct,
+    )
+    evidence = _drift_evidence(
+        confirmed.mapping,
+        current_mapping,
+        affected,
+        confirmed.source,
+        source,
+        confirmed.source_revision,
+        revision,
+    )
+    return PlanDriftPreview(
+        status=status,
+        previous_source_revision=confirmed.source_revision,
+        current_source_revision=revision,
+        execution_revision=confirmed.execution_revision,
+        can_carry_execution_revision=False,
+        owner_reconciliation_required=True,
+        affected_items=affected,
+        evidence=evidence,
+        unresolved_ambiguities=current_mapping.ambiguities,
+        reason=reason,
+    )
+
+
+def preview_plan_source_path(confirmed: ConfirmedPlan) -> PlanDriftPreview:
+    """Read the authoritative plan path and preview changes or deletion.
+
+    A missing file is classified as deleted source. Other filesystem errors
+    are returned as uncertain drift so callers hold progression for Owner
+    reconciliation instead of silently treating an unreadable plan as current.
+    """
+
+    path_problem = _pinned_path_resolution_preview(confirmed)
+    if path_problem is not None:
+        return path_problem
+    try:
+        current_source = Path(confirmed.source_path).read_bytes()
+    except FileNotFoundError:
+        return preview_plan_drift(confirmed, None)
+    except OSError as error:
+        return _unreadable_source_preview(
+            confirmed,
+            None,
+            f"The authoritative plan source cannot be read: {error}",
+        )
+    return preview_plan_drift(confirmed, current_source)
+
+
+def refresh_confirmed_plan(
+    confirmed: ConfirmedPlan,
+    current_source: str | bytes | None,
+    artifacts: ArtifactStore,
+) -> ConfirmedPlan:
+    """Carry only proven presentation drift, or stop for owner reconciliation.
+
+    This is the startup/resume freshness guard. An unchanged source returns the
+    existing confirmation. A parser-proven presentation change is sealed as a
+    new immutable record with updated source spans while preserving the exact
+    owner-approved execution revision. Every other change raises
+    :class:`PlanReconciliationRequired` with its complete preview.
+    """
+
+    persisted = _load_confirmed_plan_record(artifacts, confirmed.artifact_digest)
+    if persisted != confirmed:
+        raise PlanConfirmationError(
+            "The supplied confirmation does not match its persisted artifact"
+        )
+    preview = preview_plan_drift(confirmed, current_source)
+
+    path_problem = _pinned_path_resolution_preview(confirmed)
+    if path_problem is not None:
+        raise PlanReconciliationRequired(path_problem)
+
+    try:
+        path_source = Path(confirmed.source_path).read_bytes()
+    except FileNotFoundError:
+        if current_source is None:
+            raise PlanReconciliationRequired(preview)
+        raise PlanReconciliationRequired(_deleted_source_preview(confirmed))
+    except OSError as error:
+        raise PlanReconciliationRequired(
+            _unreadable_source_preview(
+                confirmed,
+                None,
+                f"The authoritative plan source cannot be read: {error}",
+            )
+        ) from error
+
+    if current_source is None:
+        mismatch = _source_snapshot_mismatch_preview(
+            confirmed,
+            path_source,
+            "The supplied snapshot says the source is deleted, but the "
+            "pinned path exists.",
+        )
+        raise PlanReconciliationRequired(mismatch)
+    try:
+        supplied_source = (
+            current_source
+            if isinstance(current_source, bytes)
+            else _encode_source(current_source)
+        )
+    except PlanConfirmationError:
+        raise PlanReconciliationRequired(preview)
+    if path_source != supplied_source:
+        mismatch = _source_snapshot_mismatch_preview(
+            confirmed,
+            path_source,
+            "The supplied source bytes do not match the pinned authoritative path.",
+        )
+        raise PlanReconciliationRequired(mismatch)
+
+    if preview.status == "unchanged":
+        return confirmed
+    if preview.status != "formatting_only" or not preview.can_carry_execution_revision:
+        raise PlanReconciliationRequired(preview)
+    return _carry_forward_presentation(confirmed, path_source, artifacts)
+
+
+def _carry_forward_presentation(
+    confirmed: ConfirmedPlan,
+    source_bytes: bytes,
+    artifacts: ArtifactStore,
+) -> ConfirmedPlan:
+    """Persist an already-proven presentation-only source update."""
+
+    try:
+        source = source_bytes.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise PlanConfirmationError(
+            "Presentation source must contain valid UTF-8 bytes"
+        ) from error
+    mapping = map_plan(source)
+    if not _same_plan_meaning(confirmed.mapping, confirmed.source, mapping, source):
+        raise PlanConfirmationError(
+            "Cannot carry forward a presentation change that alters plan meaning"
+        )
+    revision = _source_digest(source)
+    refreshed = replace(
+        confirmed,
+        source=source,
+        mapping=mapping,
+        source_revision=revision,
+        presentation_revisions=(*confirmed.presentation_revisions, revision),
+        previous_record_digest=confirmed.artifact_digest,
+        artifact_digest="",
+    )
+    return _persist_confirmed_plan(refreshed, artifacts)
+
+
+def _pinned_path_resolution_preview(
+    confirmed: ConfirmedPlan,
+) -> PlanDriftPreview | None:
+    """Reject path components that now resolve somewhere else."""
+
+    pinned_path = Path(confirmed.source_path)
+    try:
+        resolved_path = pinned_path.resolve(strict=False)
+    except (OSError, RuntimeError) as error:
+        return _unreadable_source_preview(
+            confirmed,
+            None,
+            f"The pinned source path cannot be resolved: {error}",
+        )
+    if resolved_path != pinned_path:
+        return _unreadable_source_preview(
+            confirmed,
+            None,
+            "The pinned source path now resolves to a different filesystem path.",
+        )
+    return None
+
+
+def _confirmation_timestamp(value: datetime | str | None) -> str:
+    """Return a validated UTC timestamp for durable confirmation evidence."""
+
+    if value is None:
+        timestamp = datetime.now(UTC)
+    elif isinstance(value, datetime):
+        timestamp = value
+    elif isinstance(value, str):
+        try:
+            timestamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError as error:
+            raise ValueError("Confirmation time must be an ISO timestamp") from error
+    else:
+        raise TypeError("Confirmation time must be datetime, text, or None")
+    if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+        raise ValueError("Confirmation time must include a timezone")
+    return timestamp.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _source_digest(source: str) -> str:
+    """Hash the exact UTF-8 representation accepted by the Markdown parser."""
+
+    return _bytes_digest(_encode_source(source))
+
+
+def _encode_source(source: str) -> bytes:
+    """Encode valid Unicode plan text, converting lone surrogates explicitly."""
+
+    try:
+        return source.encode("utf-8", errors="strict")
+    except UnicodeEncodeError as error:
+        raise PlanConfirmationError(
+            "Plan source contains text that cannot be encoded as UTF-8"
+        ) from error
+
+
+def _bytes_digest(source: bytes) -> str:
+    """Return the lowercase SHA-256 digest of exact source bytes."""
+
+    return hashlib.sha256(source).hexdigest()
+
+
+def _mapping_payload(mapping: PlanMapping) -> dict[str, object]:
+    """Convert a mapping to JSON-native data without losing source spans."""
+
+    return json.loads(json.dumps(asdict(mapping), ensure_ascii=False))
+
+
+def _mapping_semantics(mapping: PlanMapping) -> str:
+    """Serialize meaning-bearing mapping fields while omitting source spans."""
+
+    def without_spans(value: object) -> object:
+        if isinstance(value, dict):
+            return {
+                key: without_spans(item)
+                for key, item in value.items()
+                if key != "source_span"
+            }
+        if isinstance(value, list):
+            return [without_spans(item) for item in value]
+        return value
+
+    payload = _mapping_payload(mapping)
+    payload.pop("source_digest")
+    return json.dumps(
+        without_spans(payload),
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+
+
+def _same_plan_meaning(
+    before: PlanMapping,
+    before_source: str,
+    after: PlanMapping,
+    after_source: str,
+) -> bool:
+    """Compare mapped content and Markdown structure while ignoring spans."""
+
+    return (
+        _mapping_semantics(before) == _mapping_semantics(after)
+        and _markdown_structure_signature(before_source)
+        == _markdown_structure_signature(after_source)
+    )
+
+
+def _markdown_structure_signature(source: str) -> tuple[tuple[object, ...], ...]:
+    """Retain heading levels and list syntax omitted from mapped item text.
+
+    Source spans and blank-line placement are intentionally excluded. Heading
+    levels, list indentation, and exact ordered/unordered markers are kept so
+    a structural edit cannot be mistaken for presentation-only drift.
+    Fenced content is already retained verbatim in the source mapping and is
+    skipped here to avoid treating code examples as Markdown structure.
+    """
+
+    return tuple(
+        token.signature for token in _markdown_structure_tokens(source)
+    )
+
+
+def _markdown_structure_tokens(source: str) -> tuple[_MarkdownStructure, ...]:
+    """Return heading and list structure with exact full-line source spans."""
+
+    tokens: list[_MarkdownStructure] = []
+    identity_occurrences: dict[tuple[object, ...], int] = {}
+    fence_character: str | None = None
+    fence_minimum = 0
+    byte_offset = 0
+
+    def make_token(
+        kind: str,
+        content: str,
+        signature: tuple[object, ...],
+        span: SourceSpan,
+    ) -> _MarkdownStructure:
+        """Add normalized line content and occurrence to token identity."""
+
+        base_identity = (kind, " ".join(content.split()))
+        occurrence = identity_occurrences.get(base_identity, 0)
+        identity_occurrences[base_identity] = occurrence + 1
+        return _MarkdownStructure(
+            (*base_identity, occurrence),
+            signature,
+            span,
+        )
+
+    for line_number, raw_line in enumerate(source.splitlines(keepends=True), 1):
+        line = raw_line.rstrip("\r\n")
+        line_byte_length = len(line.encode("utf-8"))
+        line_span = SourceSpan(
+            start_line=line_number,
+            end_line=line_number,
+            start_column=1,
+            end_column=len(line) + 1,
+            start_offset=byte_offset,
+            end_offset=byte_offset + line_byte_length,
+        )
+        if fence_character is not None:
+            closing = re.match(r"^\s{0,3}(`+|~+)\s*$", line)
+            if (
+                closing
+                and closing.group(1)[0] == fence_character
+                and len(closing.group(1)) >= fence_minimum
+            ):
+                fence_character = None
+            byte_offset += len(raw_line.encode("utf-8"))
+            continue
+
+        fence = _FENCE_RE.match(line)
+        if fence:
+            fence_character = fence.group(1)[0]
+            fence_minimum = len(fence.group(1))
+            byte_offset += len(raw_line.encode("utf-8"))
+            continue
+
+        heading = _HEADING_RE.match(line)
+        if heading:
+            tokens.append(
+                make_token(
+                    "heading",
+                    heading.group(2),
+                    ("heading", len(heading.group(1))),
+                    line_span,
+                )
+            )
+            byte_offset += len(raw_line.encode("utf-8"))
+            continue
+
+        list_item = _LIST_RE.match(line)
+        if list_item:
+            indentation, marker, _content = list_item.groups()
+            tokens.append(
+                make_token(
+                    "list",
+                    _content,
+                    ("list", len(indentation.expandtabs(4)), marker),
+                    line_span,
+                )
+            )
+        byte_offset += len(raw_line.encode("utf-8"))
+    return tuple(tokens)
+
+
+def _confirmed_payload(confirmed: ConfirmedPlan) -> bytes:
+    """Encode all confirmation and current-revision facts canonically."""
+
+    payload = {
+        "schema": "peach-plan-1",
+        "parser_version": _PARSER_VERSION,
+        "approval_source": confirmed.approval_source,
+        "approval_mapping": _mapping_payload(confirmed.approval_mapping),
+        "source": confirmed.source,
+        "mapping": _mapping_payload(confirmed.mapping),
+        "approved_source_revision": confirmed.approved_source_revision,
+        "source_revision": confirmed.source_revision,
+        "execution_revision": confirmed.execution_revision,
+        "confirmed_by": confirmed.confirmed_by,
+        "confirmed_at": confirmed.confirmed_at,
+        "source_path": confirmed.source_path,
+        "presentation_revisions": list(confirmed.presentation_revisions),
+        "previous_record_digest": confirmed.previous_record_digest,
+    }
+    return json.dumps(
+        payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+
+
+def _persist_confirmed_plan(
+    confirmed: ConfirmedPlan, artifacts: ArtifactStore
+) -> ConfirmedPlan:
+    """Publish one immutable confirmation snapshot and attach its digest."""
+
+    artifact_digest = artifacts.publish(_confirmed_payload(confirmed))
+    return replace(confirmed, artifact_digest=artifact_digest)
+
+
+def _is_sha256_digest(value: object) -> bool:
+    """Return whether a value is a canonical lowercase SHA-256 digest."""
+
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+def _source_id_index(mapping: PlanMapping) -> dict[str, PlanItem]:
+    """Build the unique source-ID index used by reference validation."""
+
+    output: dict[str, PlanItem] = {}
+    for item in mapping.items:
+        if item.source_id is None:
+            continue
+        if item.source_id in output:
+            raise PlanConfirmationError(
+                f"Plan source ID {item.source_id} maps to multiple items"
+            )
+        output[item.source_id] = item
+    return output
+
+
+def _milestone_dispatch_items(
+    mapping: PlanMapping, milestone: PlanItem
+) -> tuple[PlanItem, ...]:
+    """Return dispatch rows bounded by a milestone and the next milestone."""
+
+    next_sections = [
+        item.source_span.start_offset
+        for item in mapping.items
+        if item.kind in {"milestone", "standalone_step"}
+        and item.parent_id == milestone.parent_id
+        and item.source_span.start_offset > milestone.source_span.start_offset
+    ]
+    end_offset = min(next_sections) if next_sections else None
+    return tuple(
+        item
+        for item in mapping.dispatchable_items
+        if item.source_span.start_offset > milestone.source_span.start_offset
+        and (end_offset is None or item.source_span.start_offset < end_offset)
+    )
+
+
+def _dependency_targets(
+    mapping: PlanMapping,
+    dependency: Dependency,
+    source_ids: dict[str, PlanItem],
+) -> tuple[PlanItem, ...]:
+    """Resolve one dependency to exact source items without guessing wording."""
+
+    if dependency.ambiguous:
+        raise PlanConfirmationError(
+            dependency.ambiguity_reason or "Dependency interpretation is ambiguous"
+        )
+    if dependency.reference is not None and dependency.reference not in source_ids:
+        raise MissingPlanReferenceError(
+            f"Dependency target {dependency.reference} is missing from the mapping"
+        )
+    if dependency.range_end is not None and dependency.range_end not in source_ids:
+        raise MissingPlanReferenceError(
+            f"Dependency range end {dependency.range_end} is missing from the mapping"
+        )
+
+    def boundary(item: PlanItem, *, start: bool) -> PlanItem:
+        if item.kind != "milestone":
+            return item
+        members = _milestone_dispatch_items(mapping, item)
+        if not members:
+            raise MissingPlanReferenceError(
+                f"Milestone {item.source_id} has no explicitly dispatchable rows"
+            )
+        return members[0] if start else members[-1]
+
+    if dependency.from_plan_start or dependency.range_end is not None:
+        end_item = source_ids.get(dependency.range_end or "")
+        if end_item is None:
+            raise MissingPlanReferenceError(
+                f"Dependency range end {dependency.range_end} is missing"
+            )
+        start_item = (
+            None
+            if dependency.from_plan_start
+            else source_ids.get(dependency.reference or "")
+        )
+        if not dependency.from_plan_start and start_item is None:
+            raise MissingPlanReferenceError(
+                f"Dependency range start {dependency.reference} is missing"
+            )
+        start_boundary = (
+            boundary(start_item, start=True) if start_item is not None else None
+        )
+        end_boundary = boundary(end_item, start=False)
+        start_offset = (
+            start_boundary.source_span.start_offset if start_boundary else 0
+        )
+        end_offset = end_boundary.source_span.end_offset
+        if start_offset > end_offset:
+            raise PlanConfirmationError(
+                f"Dependency range {dependency.text!r} runs backwards in source order"
+            )
+        targets = tuple(
+            item
+            for item in mapping.dispatchable_items
+            if start_offset <= item.source_span.start_offset
+            and item.source_span.end_offset <= end_offset
+        )
+        if not targets:
+            raise MissingPlanReferenceError(
+                f"Dependency range {dependency.text!r} contains no dispatchable items"
+            )
+        return targets
+
+    if dependency.reference is None:
+        return ()
+    target = source_ids[dependency.reference]
+    if target.kind == "milestone":
+        members = _milestone_dispatch_items(mapping, target)
+        if not members:
+            raise MissingPlanReferenceError(
+                f"Milestone {target.source_id} has no explicitly dispatchable rows"
+            )
+        return (members[-1],)
+    return (target,)
+
+
+def _validate_dependency_graph(mapping: PlanMapping) -> None:
+    """Reject missing references, cycles, ambiguity, and order contradictions."""
+
+    source_ids = _source_id_index(mapping)
+    graph: dict[str, set[str]] = {item.id: set() for item in mapping.items}
+    items_by_id = {item.id: item for item in mapping.items}
+    for item in mapping.items:
+        for dependency in item.dependencies:
+            targets = _dependency_targets(mapping, dependency, source_ids)
+            for target in targets:
+                graph[item.id].add(target.id)
+
+    cycle = _find_dependency_cycle(graph)
+    if cycle:
+        labels = [items_by_id[item_id].source_id or item_id for item_id in cycle]
+        raise DependencyCycleError(
+            "Plan dependency cycle detected: " + " -> ".join(labels)
+        )
+
+    for item in mapping.items:
+        for dependency in item.dependencies:
+            for target in _dependency_targets(mapping, dependency, source_ids):
+                if target.source_span.start_offset >= item.source_span.start_offset:
+                    raise PlanConfirmationError(
+                        f"Dependency {target.source_id or target.id} for "
+                        f"{item.source_id or item.id} contradicts source order"
+                    )
+
+
+def _find_dependency_cycle(graph: dict[str, set[str]]) -> tuple[str, ...] | None:
+    """Return one dependency cycle with its first node repeated, if present."""
+
+    visiting: list[str] = []
+    active: set[str] = set()
+    complete: set[str] = set()
+
+    def visit(node: str) -> tuple[str, ...] | None:
+        if node in active:
+            start = visiting.index(node)
+            return (*visiting[start:], node)
+        if node in complete:
+            return None
+        active.add(node)
+        visiting.append(node)
+        for target in sorted(graph[node]):
+            cycle = visit(target)
+            if cycle:
+                return cycle
+        visiting.pop()
+        active.remove(node)
+        complete.add(node)
+        return None
+
+    for node in graph:
+        cycle = visit(node)
+        if cycle:
+            return cycle
+    return None
+
+
+def _direct_item_changes(
+    before: PlanMapping,
+    after: PlanMapping,
+    before_source: str | None = None,
+    after_source: str | None = None,
+) -> dict[str, tuple[str, PlanItem | None, PlanItem | None]]:
+    """Compare mapped items and Markdown structure for direct differences.
+
+    Structural tokens such as heading levels and list markers are not part of
+    ``PlanItem`` text. When those tokens change without changing mapped item
+    semantics, link the changed source line to its owning mapped item so drift
+    previews still identify the affected scope.
+    """
+
+    before_items = {item.id: item for item in before.items}
+    after_items = {item.id: item for item in after.items}
+    output: dict[str, tuple[str, PlanItem | None, PlanItem | None]] = {}
+    for item_id in before_items.keys() | after_items.keys():
+        old_item = before_items.get(item_id)
+        new_item = after_items.get(item_id)
+        if old_item is None:
+            output[item_id] = ("added", None, new_item)
+        elif new_item is None:
+            output[item_id] = ("removed", old_item, None)
+        elif _item_semantics(old_item) != _item_semantics(new_item):
+            output[item_id] = ("changed", old_item, new_item)
+
+    for ambiguity in after.ambiguities:
+        if ambiguity.item_id is not None:
+            item = after_items.get(ambiguity.item_id)
+            if item is not None and ambiguity.item_id not in output:
+                output[ambiguity.item_id] = (
+                    "uncertain",
+                    before_items.get(ambiguity.item_id),
+                    item,
+                )
+    if before_source is not None and after_source is not None:
+        structural_items = _structural_item_changes(
+            before,
+            after,
+            before_source,
+            after_source,
+        )
+        for item_id, (old_item, new_item) in structural_items.items():
+            output.setdefault(item_id, ("structure_changed", old_item, new_item))
+    return output
+
+
+def _changed_structure_tokens(
+    before_source: str,
+    after_source: str,
+) -> tuple[tuple[_MarkdownStructure, ...], tuple[_MarkdownStructure, ...]]:
+    """Return structural changes aligned by source text and occurrence.
+
+    Marker-only edits leave normalized heading or list content unchanged, so
+    repeated syntax markers cannot pull a neighboring item into the change.
+    When text and syntax both change on one line, equal-length replacement
+    blocks are paired by position and only syntax differences are retained.
+    """
+
+    before_tokens = _markdown_structure_tokens(before_source)
+    after_tokens = _markdown_structure_tokens(after_source)
+    matcher = SequenceMatcher(
+        None,
+        [token.identity for token in before_tokens],
+        [token.identity for token in after_tokens],
+        autojunk=False,
+    )
+    changed_before: list[_MarkdownStructure] = []
+    changed_after: list[_MarkdownStructure] = []
+    for tag, before_start, before_end, after_start, after_end in matcher.get_opcodes():
+        if tag == "equal":
+            for old, new in zip(
+                before_tokens[before_start:before_end],
+                after_tokens[after_start:after_end],
+            ):
+                if old.signature != new.signature:
+                    changed_before.append(old)
+                    changed_after.append(new)
+            continue
+
+        old_block = before_tokens[before_start:before_end]
+        new_block = after_tokens[after_start:after_end]
+        paired_count = min(len(old_block), len(new_block))
+        for index in range(paired_count):
+            old = old_block[index]
+            new = new_block[index]
+            if old.signature != new.signature:
+                changed_before.append(old)
+                changed_after.append(new)
+        changed_before.extend(old_block[paired_count:])
+        changed_after.extend(new_block[paired_count:])
+    return tuple(changed_before), tuple(changed_after)
+
+
+def _items_on_structure_line(
+    mapping: PlanMapping, line_number: int
+) -> tuple[PlanItem, ...]:
+    """Find mapped items whose source item or linked field uses this line."""
+
+    matching: list[PlanItem] = []
+    for item in mapping.items:
+        if any(
+            span.start_line <= line_number <= span.end_line
+            for _field, span in _item_evidence_spans(item)
+        ):
+            matching.append(item)
+    return tuple(matching)
+
+
+def _structural_item_changes(
+    before: PlanMapping,
+    after: PlanMapping,
+    before_source: str,
+    after_source: str,
+) -> dict[str, tuple[PlanItem | None, PlanItem | None]]:
+    """Associate changed structural lines with their mapped source items."""
+
+    before_items = {item.id: item for item in before.items}
+    after_items = {item.id: item for item in after.items}
+    changed_before, changed_after = _changed_structure_tokens(
+        before_source, after_source
+    )
+    changed_ids = {
+        item.id
+        for token in changed_before
+        for item in _items_on_structure_line(before, token.source_span.start_line)
+    }
+    changed_ids.update(
+        item.id
+        for token in changed_after
+        for item in _items_on_structure_line(after, token.source_span.start_line)
+    )
+    return {
+        item_id: (before_items.get(item_id), after_items.get(item_id))
+        for item_id in changed_ids
+    }
+
+
+def _item_semantics(item: PlanItem) -> str:
+    """Serialize an item without its movable source coordinates."""
+
+    def without_spans(value: object) -> object:
+        if isinstance(value, dict):
+            return {
+                key: without_spans(item_value)
+                for key, item_value in value.items()
+                if key != "source_span"
+            }
+        if isinstance(value, list):
+            return [without_spans(item_value) for item_value in value]
+        return value
+
+    return json.dumps(
+        without_spans(json.loads(json.dumps(asdict(item), ensure_ascii=False))),
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+
+
+def _affected_items(
+    before: PlanMapping,
+    after: PlanMapping,
+    direct: dict[str, tuple[str, PlanItem | None, PlanItem | None]],
+) -> tuple[DriftItem, ...]:
+    """Add downstream dependents to direct changes and keep source ordering."""
+
+    before_items = {item.id: item for item in before.items}
+    after_items = {item.id: item for item in after.items}
+    affected_ids = set(direct)
+    affected_keys: set[str] = set()
+
+    for _change, old_item, new_item in direct.values():
+        for mapping, item in ((before, old_item), (after, new_item)):
+            if item is not None:
+                affected_keys.update(_item_lineage_keys(mapping, item))
+
+    while True:
+        previous_size = (len(affected_ids), len(affected_keys))
+        for mapping in (before, after):
+            for item in mapping.items:
+                if item.id in affected_ids:
+                    continue
+                targets = _impact_dependency_targets(mapping, item)
+                if not targets.intersection(affected_keys) and (
+                    item.parent_id not in affected_ids
+                ):
+                    continue
+                affected_ids.add(item.id)
+                affected_keys.update(_item_lineage_keys(mapping, item))
+        if previous_size == (len(affected_ids), len(affected_keys)):
+            break
+
+    output: list[DriftItem] = []
+    for item_id in affected_ids:
+        change, old_item, new_item = direct.get(
+            item_id,
+            ("downstream", before_items.get(item_id), after_items.get(item_id)),
+        )
+        output.append(DriftItem(item_id, change, old_item, new_item))
+    output.sort(
+        key=lambda entry: (
+            min(
+                item.source_span.start_offset
+                for item in (entry.before, entry.after)
+                if item is not None
+            ),
+            entry.item_id,
+        )
+    )
+    return tuple(output)
+
+
+def _impact_dependency_targets(mapping: PlanMapping, item: PlanItem) -> set[str]:
+    """Collect item and source IDs used by downstream impact traversal."""
+
+    source_ids = {
+        candidate.source_id: candidate
+        for candidate in mapping.items
+        if candidate.source_id is not None
+    }
+    targets: set[str] = set()
+    for dependency in item.dependencies:
+        try:
+            resolved = _dependency_targets(mapping, dependency, source_ids)
+        except PlanConfirmationError:
+            resolved = ()
+        targets.update(
+            key
+            for target in resolved
+            for key in (target.id, target.source_id)
+            if key is not None
+        )
+        if dependency.reference:
+            targets.add(dependency.reference)
+        if dependency.range_end:
+            targets.add(dependency.range_end)
+    return targets
+
+
+def _item_lineage_keys(mapping: PlanMapping, item: PlanItem) -> set[str]:
+    """Return an item ID, source ID, and every enclosing item's identity."""
+
+    items_by_id = {candidate.id: candidate for candidate in mapping.items}
+    keys: set[str] = set()
+    current: PlanItem | None = item
+    while current is not None:
+        keys.add(current.id)
+        if current.source_id is not None:
+            keys.add(current.source_id)
+        if current.parent_id is None:
+            current = None
+        else:
+            keys.add(current.parent_id)
+            current = items_by_id.get(current.parent_id)
+    return keys
+
+
+def _drift_evidence(
+    before: PlanMapping,
+    after: PlanMapping,
+    affected: tuple[DriftItem, ...],
+    before_source: str,
+    after_source: str,
+    before_revision: str,
+    after_revision: str,
+) -> tuple[DriftEvidence, ...]:
+    """Collect exact excerpts and linked check/gate fields for affected items."""
+
+    evidence: list[DriftEvidence] = []
+    seen: set[tuple[str, str | None, str, str, int, int]] = set()
+    for entry in affected:
+        for revision, item, source in (
+            (before_revision, entry.before, before_source),
+            (after_revision, entry.after, after_source),
+        ):
+            if item is None:
+                continue
+            for field, span in _item_evidence_spans(item):
+                text = _source_excerpt(source, span)
+                key = (
+                    revision,
+                    item.id,
+                    field,
+                    text,
+                    span.start_offset,
+                    span.end_offset,
+                )
+                if key not in seen:
+                    seen.add(key)
+                    evidence.append(
+                        DriftEvidence(revision, item.id, field, text, span)
+                    )
+    affected_ids = {entry.item_id for entry in affected}
+    changed_before, changed_after = _changed_structure_tokens(
+        before_source, after_source
+    )
+    for revision, mapping, source, tokens in (
+        (before_revision, before, before_source, changed_before),
+        (after_revision, after, after_source, changed_after),
+    ):
+        for token in tokens:
+            text = _source_excerpt(source, token.source_span)
+            for item in _items_on_structure_line(
+                mapping, token.source_span.start_line
+            ):
+                if item.id not in affected_ids:
+                    continue
+                key = (
+                    revision,
+                    item.id,
+                    "structure",
+                    text,
+                    token.source_span.start_offset,
+                    token.source_span.end_offset,
+                )
+                if key not in seen:
+                    seen.add(key)
+                    evidence.append(
+                        DriftEvidence(
+                            revision,
+                            item.id,
+                            "structure",
+                            text,
+                            token.source_span,
+                        )
+                    )
+    for ambiguity in after.ambiguities:
+        evidence.append(
+            DriftEvidence(
+                after_revision,
+                ambiguity.item_id,
+                f"ambiguity:{ambiguity.code}",
+                _source_excerpt(after_source, ambiguity.source_span),
+                ambiguity.source_span,
+            )
+        )
+    return tuple(evidence)
+
+
+def _item_evidence_spans(
+    item: PlanItem,
+) -> tuple[tuple[str, SourceSpan], ...]:
+    """Return the source ranges for an item and all of its linked fields."""
+
+    spans: list[tuple[str, SourceSpan]] = [("source_item", item.source_span)]
+    spans.extend(("dependency", value.source_span) for value in item.dependencies)
+    spans.extend(("check", value.source_span) for value in item.checks)
+    spans.extend(("criterion", value.source_span) for value in item.criteria)
+    spans.extend(("gate", value.source_span) for value in item.gates)
+    return tuple(spans)
+
+
+def _source_excerpt(source: str, span: SourceSpan) -> str:
+    """Return the exact UTF-8 source bytes covered by a half-open span."""
+
+    return _encode_source(source)[span.start_offset:span.end_offset].decode("utf-8")
+
+
+def _item_evidence(
+    items: Iterable[PlanItem], source: str, revision: str
+) -> tuple[DriftEvidence, ...]:
+    """Return exact source excerpts for items and their linked plan fields."""
+
+    evidence: list[DriftEvidence] = []
+    for item in items:
+        for field, span in _item_evidence_spans(item):
+            evidence.append(
+                DriftEvidence(
+                    revision,
+                    item.id,
+                    field,
+                    _source_excerpt(source, span),
+                    span,
+                )
+            )
+    return tuple(evidence)
+
+
+def _deleted_source_preview(confirmed: ConfirmedPlan) -> PlanDriftPreview:
+    """Build an explicit blocking preview for a missing authoritative file."""
+
+    affected = tuple(
+        DriftItem(item.id, "source_deleted", item, None)
+        for item in confirmed.mapping.items
+    )
+    evidence = _item_evidence(
+        confirmed.mapping.items,
+        confirmed.source,
+        confirmed.source_revision,
+    )
+    return PlanDriftPreview(
+        status="deleted_source",
+        previous_source_revision=confirmed.source_revision,
+        current_source_revision=None,
+        execution_revision=confirmed.execution_revision,
+        can_carry_execution_revision=False,
+        owner_reconciliation_required=True,
+        affected_items=affected,
+        evidence=evidence,
+        unresolved_ambiguities=(),
+        reason="The authoritative plan source is missing or was deleted.",
+    )
+
+
+def _unreadable_source_preview(
+    confirmed: ConfirmedPlan, revision: str | None, reason: str
+) -> PlanDriftPreview:
+    """Build a blocking uncertain preview when current bytes cannot be mapped."""
+
+    affected = tuple(
+        DriftItem(item.id, "uncertain", item, None)
+        for item in confirmed.mapping.items
+    )
+    evidence = _item_evidence(
+        confirmed.mapping.items,
+        confirmed.source,
+        confirmed.source_revision,
+    )
+    return PlanDriftPreview(
+        status="uncertain",
+        previous_source_revision=confirmed.source_revision,
+        current_source_revision=revision,
+        execution_revision=confirmed.execution_revision,
+        can_carry_execution_revision=False,
+        owner_reconciliation_required=True,
+        affected_items=affected,
+        evidence=evidence,
+        unresolved_ambiguities=(),
+        reason=reason,
+    )
+
+
+def _source_snapshot_mismatch_preview(
+    confirmed: ConfirmedPlan, current_bytes: bytes, reason: str
+) -> PlanDriftPreview:
+    """Show a blocking preview when caller bytes differ from the pinned path."""
+
+    try:
+        current_source = current_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        return _unreadable_source_preview(
+            confirmed,
+            _bytes_digest(current_bytes),
+            reason,
+        )
+
+    current_mapping = map_plan(current_source)
+    direct = _direct_item_changes(
+        confirmed.mapping,
+        current_mapping,
+        confirmed.source,
+        current_source,
+    )
+    if not direct:
+        for item in (*confirmed.mapping.items, *current_mapping.items):
+            direct.setdefault(
+                item.id,
+                (
+                    "snapshot_mismatch",
+                    next(
+                        (old for old in confirmed.mapping.items if old.id == item.id),
+                        None,
+                    ),
+                    next(
+                        (new for new in current_mapping.items if new.id == item.id),
+                        None,
+                    ),
+                ),
+            )
+    affected = _affected_items(confirmed.mapping, current_mapping, direct)
+    revision = _bytes_digest(current_bytes)
+    evidence = _drift_evidence(
+        confirmed.mapping,
+        current_mapping,
+        affected,
+        confirmed.source,
+        current_source,
+        confirmed.source_revision,
+        revision,
+    )
+    return PlanDriftPreview(
+        status="uncertain",
+        previous_source_revision=confirmed.source_revision,
+        current_source_revision=revision,
+        execution_revision=confirmed.execution_revision,
+        can_carry_execution_revision=False,
+        owner_reconciliation_required=True,
+        affected_items=affected,
+        evidence=evidence,
+        unresolved_ambiguities=current_mapping.ambiguities,
+        reason=reason,
     )
 
 

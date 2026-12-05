@@ -2,6 +2,24 @@
 
 ## 2026-12-05
 
+- `peach/plan.py` — Align structural drift tokens by normalized source content and occurrence so repeated heading/list signatures identify the changed item; prevent sibling fan-out while preserving ancestor dependency impact.
+- `tests/test_plan.py` — Cover repeated heading/list signatures, exact structural before/after evidence, downstream impact, and pinned-snapshot mismatch previews.
+- `CHANGELOG.md` — Recorded repeated-structure alignment and preview coverage.
+- `peach/plan.py` — Include structural Markdown changes in direct drift items and attach exact before/after source-line evidence to their mapped items.
+- `tests/test_plan.py` — Require heading-level and list-marker drift previews to identify affected items and exact structural evidence.
+- `CHANGELOG.md` — Recorded the structural drift preview follow-up.
+- `peach/plan.py` — Closed IP-02B review findings by including heading levels and list syntax in safe-carry classification, pinning canonical absolute source paths and rechecking them on reload/refresh, propagating drift through parent and dependency lineage, emitting byte-exact linked evidence for all preview outcomes, and handling invalid Unicode explicitly.
+- `tests/test_plan.py` — Added review regressions for heading/list structure, relative-path restart, nested-task downstream impact, exact deleted/unreadable evidence, duplicate IDs, and surrogate text.
+- `tests/fixtures/plan_nested_dependency_20261205.md` — Added a nested task and execution-row dependency fixture for downstream impact previews.
+- `CHANGELOG.md` — Recorded the IP-02B review repairs and regression coverage.
+- `peach/plan.py` — Added Owner-confirmed, content-addressed plan records with exact source and mapping revisions; validate missing references, cycles, and source-order contradictions; reload and revalidate approvals after restart; preview changed, uncertain, partial, and deleted sources; carry the execution revision only when the complete parsed mapping is unchanged.
+- `tests/test_plan.py` — Added IP-02B tests for confirmation persistence and restart, nested bilingual and tabular inputs, code fences, the dummy and actual PEACH plans, dispatch boundaries, missing/cyclic/ambiguous and out-of-order dependencies, stale proposals, and all drift classes with linked evidence.
+- `tests/fixtures/plan_drift_base_20261205.md` — Added a two-row explicitly designated plan for formatting and drift previews.
+- `tests/fixtures/plan_drift_substantive_20261205.md` — Added an acceptance-criterion change for substantive drift coverage.
+- `tests/fixtures/plan_drift_uncertain_20261205.md` — Added a natural-language dependency that requires owner reconciliation.
+- `tests/fixtures/plan_dependencies_cycle_20261205.md` — Added a two-row dependency cycle for confirmation rejection coverage.
+- `tests/fixtures/plan_dependencies_missing_20261205.md` — Added a missing dependency target for confirmation rejection coverage.
+- `CHANGELOG.md` — Recorded the IP-02B implementation, fixtures, and focused tests.
 - `peach/plan.py` — Added source-ordered Markdown plan mapping with stable item IDs, UTF-8 source spans, explicit dependencies, checks, criteria, gates, and dispatchable-row selection. Preserved escaped table-cell source text, mapped standalone-step fields and dependency ranges, excluded gate IDs as task IDs, and surfaced malformed or ambiguous structures. Kept confirmation and drift handling out of IP-02A.
 - `tests/test_plan_mapping.py` — Added coverage for nested bilingual lists, compact and escaped-pipe tables, ambiguous dependencies, gate-ID rejection, malformed tables and checkboxes, linked standalone fields, and the actual plan's milestone, execution-row, and standalone-step selection.
 - `tests/fixtures/plan_mapping_nested_20261205.md` — Added nested bilingual list, criterion, check, human-gate, and fenced-context input for mapping tests.
