@@ -2,6 +2,18 @@
 
 ## 2026-12-05
 
+- `peach/checks.py` — Added confirmed-check identity and result contracts, fresh test views materialized from sealed candidates, a minimal environment without inherited values, explicit supervisor dispatch and qualification gates, observed outcome classification, replay-blocking attempt markers, captured stdout/stderr/native evidence, and content-addressed check receipts. Product dispatch remains blocked until the qualified supervisor boundary is supplied.
+- `tests/test_check_receipts.py` — Covered exact candidate/evaluation/check/attempt/environment bindings, separate output evidence, pass/fail/skipped/no-op/uncertain outcomes, timeouts and non-quiescent execution, restored candidate-input mutation, clean environment handling, attempt replay rejection, scratch-path isolation, and product qualification fail-closed behavior.
+- `CHANGELOG.md` — Recorded the IP-03B check execution and receipt deliverables.
+- `peach/checks.py` — Hardened IP-03B receipts with atomic attempt reservation; validation of stored qualification records through explicitly fixture-only verifiers; required native evidence and product process identity; explicit no-op handling; credential-path exclusion; declared-output manifests; executable fingerprint checks before and after dispatch; and cleanup-before-publication with uncertain outcomes on cleanup failure. Product qualification remains blocked pending the IP-04 production trust root.
+- `tests/test_check_receipts.py` — Added regression coverage for atomic replay rejection, qualification record binding, missing native evidence, declared and undeclared outputs, credential scratch roots, output cleanup failures, and executable changes around dispatch.
+- `CHANGELOG.md` — Recorded the IP-03B review repairs and qualification boundaries.
+- `peach/checks.py` — Validate positive non-boolean process and process-group IDs and non-empty process-start identities at observation, classification, and receipt boundaries; require explicit credential paths to remain absolute and canonical at policy use.
+- `tests/test_check_receipts.py` — Cover malformed process identities, canonical credential-path policy, and a successful receipt through a clearly synthetic accepting verifier fixture.
+- `CHANGELOG.md` — Recorded the IP-03B review follow-up and retained the production verifier qualification boundary at IP-04/V-06.
+- `peach/checks.py` — Mark qualification verifiers as fixture-only or production authority; allow only fixture-marked verifiers in disposable fixture mode, force those receipts to `product_qualified=False`, block all unregistered caller-supplied verifiers from product dispatch, and normalize verifier identity-access failures to `CheckSupervisorQualificationError`.
+- `tests/test_check_receipts.py` — Verify accepting fixture verifiers cannot authorize product dispatch, accepted synthetic fixture receipts remain non-product, and verifier identity errors are normalized.
+- `CHANGELOG.md` — Clarified that IP-03B has no registered production verifier and records the fixture-verifier boundary.
 - `peach/candidate.py` — Added content-addressed candidate seals bound to a managed-worktree identity, exact caller-authorized input paths, approved base, Git index and review/test uses; coordinated with the common Git lock, protected registered worktrees and mount routes, enforced strict view contents, and quarantined drift found by paired observations.
 - `tests/fixtures/candidate_seal_20261205/README.txt` — Added bilingual text input for sealed-candidate fixtures.
 - `tests/fixtures/candidate_seal_20261205/src/calculation.py` — Added source input for sealed-candidate fixtures.
