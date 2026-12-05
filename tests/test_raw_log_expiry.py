@@ -61,8 +61,10 @@ class RawLogExpiryTests(unittest.TestCase):
         *,
         run_id: str = "run-1",
         attempt_id: str = "attempt-1",
+        published_at: datetime | None = None,
     ) -> str:
-        published_at = datetime.now(UTC) - timedelta(days=32)
+        if published_at is None:
+            published_at = datetime.now(UTC) - timedelta(days=32)
         with patch.object(artifacts_module, "utc_now", return_value=published_at):
             return self.store.publish_raw(
                 data,
@@ -546,8 +548,12 @@ class RawLogExpiryTests(unittest.TestCase):
     def test_ended_run_expires_at_30_days_and_cleanup_is_duplicate_safe(
         self,
     ) -> None:
+        ended_at = datetime.now(UTC) - timedelta(days=30)
+        cleanup_now = ended_at + timedelta(days=30)
         self._start_run()
-        digest = self._publish_raw()
+        digest = self._publish_raw(
+            published_at=ended_at - timedelta(days=1)
+        )
         event = self.store.transition(
             "run-1",
             expected_version=1,
@@ -559,15 +565,16 @@ class RawLogExpiryTests(unittest.TestCase):
             evidence=(digest,),
         )
         copy_path = self.artifact_directory / "expired-copy.raw"
-        self.store.copy_raw(
-            digest,
-            copy_path,
-            run_id="run-1",
-            attempt_id="attempt-1",
-        )
-
-        ended_at = datetime(2026, 11, 2, 12, tzinfo=UTC)
-        cleanup_now = datetime(2026, 12, 2, 12, tzinfo=UTC)
+        with patch.object(
+            artifacts_module, "utc_now",
+            return_value=ended_at - timedelta(hours=1),
+        ):
+            self.store.copy_raw(
+                digest,
+                copy_path,
+                run_id="run-1",
+                attempt_id="attempt-1",
+            )
         self.store.end_run("run-1", ended_at=ended_at)
         state = self.store.get_state("run-1")
         self.assertIsInstance(state, RunState)

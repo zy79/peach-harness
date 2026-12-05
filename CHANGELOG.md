@@ -2,6 +2,33 @@
 
 ## 2026-12-05
 
+- `peach/candidate.py` — Added content-addressed candidate seals bound to a managed-worktree identity, exact caller-authorized input paths, approved base, Git index and review/test uses; coordinated with the common Git lock, protected registered worktrees and mount routes, enforced strict view contents, and quarantined drift found by paired observations.
+- `tests/fixtures/candidate_seal_20261205/README.txt` — Added bilingual text input for sealed-candidate fixtures.
+- `tests/fixtures/candidate_seal_20261205/src/calculation.py` — Added source input for sealed-candidate fixtures.
+- `tests/fixtures/candidate_seal_20261205/assets/payload.bin` — Added binary bytes for exact sealed-file coverage.
+- `tests/fixtures/candidate_seal_20261205/tools/run_fixture.sh` — Added an executable input to verify mode binding and reproduction.
+- `tests/test_candidate_seal.py` — Covered identical authorized review/test bytes, scoped input isolation, source and index races/restoration, protected destinations and mount checks, strict `.git` rejection, tampered artifacts, unsafe paths, mode changes, wrong workspaces, blocked file types and deterministic seals.
+- `CHANGELOG.md` — Recorded the IP-03A candidate-seal implementation and its fixtures and tests.
+- `peach/candidate.py` — Rechecked workspace, index and manifest observations around blob/seal publication; quarantined post-publication drift; rechecked quarantine under lock; verified the returned destination inode and repeated protected-path and mount checks before return.
+- `tests/test_candidate_seal.py` — Added regressions for drift during blob and seal publication, destination replacement, and quarantine markers arriving after preflight or during view verification.
+- `CHANGELOG.md` — Recorded the IP-03A race-hardening changes and focused regressions.
+- `peach/candidate.py` — Observe linked-worktree marker and HEAD metadata during source checks, reject selected nested Git metadata, gitlinks and unqualified attributes, recheck final quarantine, and report existing destinations as materialization errors.
+- `tests/test_candidate_seal.py` — Cover restored marker and HEAD drift, final quarantine races, nested Git metadata, gitlinks, attributes, and existing or concurrently reserved destinations.
+- `CHANGELOG.md` — Recorded the latest candidate review fixes and regressions.
+- `peach/candidate.py` — Observe relevant Git policy files and metadata across source checks, reject quarantined reseals and incorrect blob sizes, recheck source and destination before returning a view, and normalize reservation errors.
+- `tests/test_candidate_seal.py` — Cover restored policy drift, quarantined resealing, inconsistent blob sizes, late source and destination races, and replacement before destination open.
+- `CHANGELOG.md` — Recorded the candidate policy and race review repairs.
+- `peach/candidate.py` — Document isolated Git attribute sources and the caller's protected-view obligation; pair final source and pathname checks and make a held-descriptor pathname admission the final filesystem check.
+- `tests/test_candidate_seal.py` — Verify that candidate Git commands disable configured external attributes and reject source or destination races after the second pathname check.
+- `CHANGELOG.md` — Recorded the candidate final-admission and attribute-policy review follow-up.
+- `peach/candidate.py` — Bracket two held-descriptor admission checks with source, policy and quarantine observations, detect restored source drift, and repeat destination protection checks before returning a view.
+- `tests/test_candidate_seal.py` — Cover source, restored-source, quarantine and destination changes inside both held-descriptor admission checks.
+- `tests/test_raw_log_expiry.py` — Tie raw publication and copy times to a dynamically chosen run end so the expiry test remains valid as the calendar advances.
+- `CHANGELOG.md` — Recorded the candidate admission review repair and the raw-log expiry test clock fix.
+- `peach/candidate.py` — Recheck candidate source and quarantine after post-loop pathname verification, repeat destination admission, and require an owner-controlled destination parent with trusted ancestors.
+- `tests/test_candidate_seal.py` — Cover changes during the post-loop pathname check and reject writable destination parents and ancestors.
+- `CHANGELOG.md` — Recorded the latest pathname admission and destination-parent review repairs.
+
 - `peach/plan.py` — Align structural drift tokens by normalized source content and occurrence so repeated heading/list signatures identify the changed item; prevent sibling fan-out while preserving ancestor dependency impact.
 - `tests/test_plan.py` — Cover repeated heading/list signatures, exact structural before/after evidence, downstream impact, and pinned-snapshot mismatch previews.
 - `CHANGELOG.md` — Recorded repeated-structure alignment and preview coverage.
