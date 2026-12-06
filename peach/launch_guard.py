@@ -4,47 +4,56 @@ import json
 import os
 import threading
 from dataclasses import asdict
-from typing import TYPE_CHECKING, Callable, TypeVar
+from typing import TYPE_CHECKING
 
 from .supervisor import (
-    LaunchIntent, LaunchRegistry, OwnershipError, ProcessIdentity, workspace_values,
+    LaunchIntent, LaunchRegistry, OwnershipError, ProcessIdentity,
+    _verify_current_process_identity, workspace_values,
 )
 from .workspace import WorktreeIdentity
 
 if TYPE_CHECKING:
     from .supervisor import Controller
 
-T = TypeVar("T")
-
-
 class LaunchGuard:
     """Bind an intent to a guard identity and consume its one-shot permit."""
 
     def __init__(self, registry: LaunchRegistry, intent: LaunchIntent,
-                 workspace: WorktreeIdentity, identity: ProcessIdentity) -> None:
-        """Bind the expected full intent, workspace and guard identity."""
+                 workspace: WorktreeIdentity,
+                 identity: ProcessIdentity | None = None) -> None:
+        """Bind the intent to this process and reject caller identity spoofing."""
         self.registry = registry
         self.intent = intent
         self.workspace = workspace
-        self.identity = identity
+        current = ProcessIdentity.current()
+        if identity is not None and identity != current:
+            raise OwnershipError("Guard identity does not match the current process")
+        self._identity = current if identity is None else identity
         self._lifecycle_lock = threading.RLock()
         self._workspace_fd = -1
         self._common_fd = -1
+        self._acquisition_proof = None
+        self._closing = False
         self._closed = False
 
     def _binding(self) -> tuple[object, ...]:
         """Verify lock ownership and return the full persisted intent binding."""
-        if self._closed or self._workspace_fd < 0 or self._common_fd < 0:
+        _verify_current_process_identity(self.identity)
+        if (self._closed or self._closing or self._workspace_fd < 0
+                or self._common_fd < 0 or self._acquisition_proof is None):
             raise OwnershipError("Guard does not own the launch locks")
         self.workspace.verify()
-        os.fstat(self._workspace_fd)
-        common = os.fstat(self._common_fd)
-        if (common.st_dev, common.st_ino) != (
-                self.workspace.common_dir.device,
-                self.workspace.common_dir.inode):
-            raise OwnershipError("Guard common-Git lock identity changed")
+        self.registry._verify_guard_lock_descriptors(
+            self._acquisition_proof, self.workspace, self._workspace_fd,
+            self._common_fd, self.identity,
+        )
         return (self.intent.attempt, *workspace_values(self.workspace),
                 self.intent.containment, json.dumps(asdict(self.intent), sort_keys=True))
+
+    @property
+    def identity(self) -> ProcessIdentity:
+        """Return the constructor-bound guard process identity."""
+        return self._identity
 
     _WHERE_BINDING = (
         "attempt=? AND root_path=? AND root_device=? AND root_inode=? "
@@ -55,141 +64,166 @@ class LaunchGuard:
 
     def register(self, controller: "Controller") -> None:
         """Register through the owning controller and retain both lock handles."""
+        _verify_current_process_identity(self.identity)
         controller.register_guard(self)
 
     def _register_from_controller(self, controller: "Controller") -> None:
         """Register while controller and guard lifecycle locks prevent close."""
+        _verify_current_process_identity(self.identity)
         with self._lifecycle_lock:
+            _verify_current_process_identity(self.identity)
             self._register_locked(controller)
 
     def _register_locked(self, controller: "Controller") -> None:
         """Perform the registration while this guard lifecycle lock is held."""
-        if self._closed or self._workspace_fd >= 0:
+        _verify_current_process_identity(self.identity)
+        if self._closed or self._closing or self._workspace_fd >= 0:
             raise OwnershipError("Guard is already registered or closed")
-        if controller.workspace != self.workspace:
+        if (controller.registry is not self.registry
+                or controller.workspace != self.workspace
+                or controller.owner_identity != self.identity):
             raise OwnershipError("Guard workspace differs from its controller")
+        controller._require_open()
+        proof = controller._acquisition_proof
         workspace_fd = os.dup(controller._lock_fd)
         try:
+            os.set_inheritable(workspace_fd, False)
             common_fd = os.dup(controller._common_fd)
         except BaseException:
             os.close(workspace_fd)
             raise
         try:
+            os.set_inheritable(common_fd, False)
+        except BaseException:
+            os.close(workspace_fd)
+            os.close(common_fd)
+            raise
+        try:
+            _verify_current_process_identity(self.identity)
             self.workspace.verify()
+            self.registry._verify_guard_lock_descriptors(
+                proof, self.workspace, workspace_fd, common_fd, self.identity,
+            )
             with self.registry._connect() as db:
                 db.execute("BEGIN IMMEDIATE")
                 result = db.execute(
                     "UPDATE intents SET guard=? WHERE " + self._WHERE_BINDING +
                     "AND guard IS NULL AND permit_state='pending'",
                     (json.dumps(asdict(self.identity), sort_keys=True),
-                     *self._binding_with_fds(workspace_fd, common_fd)),
+                     *self._binding_with_fds(workspace_fd, common_fd, proof)),
                 )
                 if result.rowcount != 1:
                     raise OwnershipError("Guard cannot register for this intent")
                 self.workspace.verify()
                 db.commit()
             self.workspace.verify()
+            self.registry._verify_guard_lock_descriptors(
+                proof, self.workspace, workspace_fd, common_fd, self.identity,
+            )
             with self._lifecycle_lock:
                 if self._closed or self._workspace_fd >= 0:
                     raise OwnershipError("Guard is already registered or closed")
                 self._workspace_fd = workspace_fd
                 self._common_fd = common_fd
+                self._acquisition_proof = proof
         except BaseException:
             os.close(workspace_fd)
             os.close(common_fd)
             raise
 
-    def _binding_with_fds(self, workspace_fd: int,
-                          common_fd: int) -> tuple[object, ...]:
+    def _binding_with_fds(self, workspace_fd: int, common_fd: int,
+                          proof: object) -> tuple[object, ...]:
         """Validate identity against duplicated descriptors during registration."""
+        _verify_current_process_identity(self.identity)
         self.workspace.verify()
-        common = os.fstat(common_fd)
-        if (common.st_dev, common.st_ino) != (
-                self.workspace.common_dir.device,
-                self.workspace.common_dir.inode):
-            raise OwnershipError("Guard common-Git lock identity changed")
-        os.fstat(workspace_fd)
+        self.registry._verify_guard_lock_descriptors(
+            proof, self.workspace, workspace_fd, common_fd, self.identity,
+        )
         return (self.intent.attempt, *workspace_values(self.workspace),
                 self.intent.containment, json.dumps(asdict(self.intent), sort_keys=True))
 
     def close(self) -> None:
         """Release guard-owned locks after marking this guard closed."""
+        _verify_current_process_identity(self.identity)
         with self._lifecycle_lock:
+            _verify_current_process_identity(self.identity)
             if self._closed:
                 return
-            self._closed = True
+            proof = self._acquisition_proof
+            if proof is not None:
+                self._verify_descriptors(proof)
+            self._closing = True
             if self._workspace_fd >= 0:
                 os.close(self._workspace_fd)
                 self._workspace_fd = -1
             if self._common_fd >= 0:
                 os.close(self._common_fd)
                 self._common_fd = -1
+            self._closed = True
+            self._closing = False
 
-    def admit_fixture(self, permit: str, action: Callable[[], T]) -> T:
-        """Consume a permit durably before performing a controlled fixture action.
-
-        Admission and revocation are serialized in one transaction. A crash or
-        failed action still consumes the permit because its effects are unknown.
-        This callback is solely for controlled fixtures, not actual process launch.
-        """
-        with self._lifecycle_lock:
-            with self.registry._connect() as db:
-                db.execute("BEGIN IMMEDIATE")
-                guard = json.dumps(asdict(self.identity), sort_keys=True)
-                result = db.execute(
-                    "UPDATE intents SET permit_state='consumed', permit=NULL WHERE " +
-                    self._WHERE_BINDING +
-                    "AND guard=? AND permit=? AND permit_state='issued'",
-                    (*self._binding(), guard, permit),
-                )
-                if result.rowcount != 1:
-                    db.rollback()
-                    raise OwnershipError("Stale or invalid launch permit")
-                self._binding()
-                db.commit()
-            self._binding()
+    def _verify_descriptors(self, proof: object) -> None:
+        """Reject closing a descriptor number that no longer names our lock."""
+        for descriptor, device, inode in (
+                (self._workspace_fd, proof.lock_device, proof.lock_inode),
+                (self._common_fd, proof.common_device, proof.common_inode)):
+            if descriptor < 0:
+                continue
             try:
-                result_value = action()
-            except BaseException:
-                try:
-                    self._binding()
-                except Exception as identity_error:
-                    raise OwnershipError(
-                        "Workspace identity changed during failed fixture action"
-                    ) from identity_error
-                raise
-            self._binding()
-            return result_value
+                info = os.fstat(descriptor)
+            except OSError as exc:
+                raise OwnershipError("Guard lock descriptor is unavailable") from exc
+            if (info.st_dev, info.st_ino) != (device, inode):
+                raise OwnershipError("Guard lock descriptor identity changed")
 
-    def record_process(self, identity: ProcessIdentity, process_group: int,
-                       session: int) -> None:
-        """Persist fixture process ownership after admission, without signaling it.
+    def launch_scoped(self, permit: str, command: list[str], unit: str) -> None:
+        """Fail closed until a distinct-identity production broker is installed.
 
-        The identity must include the observed host, boot, PID and start time.
-        A record alone does not establish containment or authorize recovery.
+        A user scope launched from this process runs under the controller's UID
+        and exposes the same user systemd manager and registry. Consuming the
+        permit would create an untracked writer on this host, so this method
+        deliberately performs no mutation or process launch.
         """
-        if (not isinstance(identity, ProcessIdentity)
-                or identity.host != self.identity.host
-                or identity.boot != self.identity.boot
-                or type(process_group) is not int or process_group <= 0
-                or type(session) is not int or session <= 0):
-            raise ValueError("Invalid process ownership evidence")
-        document = json.dumps(
-            {"identity": asdict(identity), "containment": self.intent.containment,
-             "process_group": process_group,
-             "session": session}, sort_keys=True
-        )
+        _verify_current_process_identity(self.identity)
+        if not command or not isinstance(unit, str) or not unit.strip():
+            raise OwnershipError("Invalid production launch command or unit")
         with self._lifecycle_lock:
+            _verify_current_process_identity(self.identity)
+            if self._closed or self._workspace_fd < 0 or self._common_fd < 0:
+                raise OwnershipError("Guard does not own the launch locks")
+            binding = self._binding()
+            guard = json.dumps(asdict(self.identity), sort_keys=True)
             with self.registry._connect() as db:
-                db.execute("BEGIN IMMEDIATE")
-                result = db.execute(
-                    "UPDATE intents SET process=? WHERE " + self._WHERE_BINDING +
-                    "AND guard=? AND permit_state='consumed' AND process IS NULL",
-                    (document, *self._binding(),
-                     json.dumps(asdict(self.identity), sort_keys=True)),
-                )
-                if result.rowcount != 1:
-                    raise OwnershipError("Process ownership cannot be recorded")
-                self._binding()
-                db.commit()
-            self._binding()
+                row = db.execute(
+                    "SELECT permit, permit_state, unit, expected_cgroup, "
+                    "reported_cgroup, host, boot, sandbox_identity "
+                    "FROM intents WHERE " + self._WHERE_BINDING
+                    + "AND guard=?",
+                    (*binding, guard),
+                ).fetchone()
+            _verify_current_process_identity(self.identity)
+        if row is None:
+            raise OwnershipError("Exact containment binding is unknown")
+        (issued_permit, state, bound_unit, expected_cgroup,
+         reported_cgroup, host, boot, sandbox_identity) = row
+        if (state != "issued" or issued_permit != permit
+                or bound_unit is None or expected_cgroup is None
+                or reported_cgroup is None or host is None
+                or boot is None or sandbox_identity is None):
+            raise OwnershipError("Exact containment binding or permit is incomplete")
+        if sandbox_identity.startswith("fixture:"):
+            raise OwnershipError(
+                "Fixture containment cannot launch production: isolated system "
+                "service broker and durable scope recovery are not configured"
+            )
+        if bound_unit != unit:
+            raise OwnershipError("Launch unit differs from the exact binding")
+        if reported_cgroup != expected_cgroup:
+            raise OwnershipError("Reported cgroup differs from the exact binding")
+        current = _verify_current_process_identity(self.identity)
+        if host != current.host or boot != current.boot:
+            raise OwnershipError("Containment binding host or boot changed")
+        raise OwnershipError(
+            "Production launch is disabled: isolated system service broker "
+            "and durable scope recovery are not configured"
+        )

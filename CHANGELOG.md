@@ -1,6 +1,86 @@
 # Changelog
 
+## 2026-12-07
+
+- `peach/supervisor.py` — Add a durable authority sidecar binding the private registry directory, database inode, and database metadata token. Recheck database, authority, metadata, and schema bindings during scoped SQL operations and before commit; roll back the pinned connection when a binding check fails. Revalidate workspace and lock bindings after controller mutations before returning success. Existing registries without matching authority metadata fail closed and need explicit migration/reconciliation. The sidecar is a substitution detector, not a boundary against a malicious same-UID process; cross-resource atomicity still requires a protected authority and remains a product qualification gate.
+- `peach/supervisor.py` — Restrict fallback rollback to the active owner thread when registry storage binding fails; revalidate workspace identity after recovery revocation commits while preserving durable revoked evidence on drift.
+- `tests/test_launch_ownership.py` — Regress database replacement during an active mutation, rollback of the pinned database, rejection of reopening a substituted database, record/revoke workspace replacement after commit, wrong-thread rollback isolation, and recovery post-commit workspace loss.
+- `CHANGELOG.md` — Record registry substitution, owner-thread rollback, and controller/recovery post-commit verification changes, including the remaining same-UID and cross-resource atomicity limits.
+
 ## 2026-12-06
+
+- `peach/supervisor.py` — Bind scoped SQLite connection and cursor operations to the registry owner PID and full process identity. Recheck live controller locks/workspace around intent recording and permit revocation; roll back on pre-commit loss and raise after post-commit loss while retaining unresolved state.
+- `tests/test_launch_ownership.py` — Cover fork and double-fork attempts to execute, commit, roll back, or fetch through inherited handles, plus lock replacement before mutation and at the commit boundary.
+- `CHANGELOG.md` — Record transaction process binding and in-flight lock checks; same-UID lock authority and atomic cross-resource qualification remain open.
+- `peach/supervisor.py` — Pin each registry object's SQLite connection and directory/database identities; reject runtime replacement, permission or schema drift, and fork-inherited registry use. Keep connection/cursor views scoped to their transaction, compare lock probes against the held inode, and allow controller close to retry after a partial descriptor release.
+- `peach/launch_guard.py` — Require the controller and guard to share the exact registry acquisition, and revalidate duplicated guard descriptors and exclusive locks during registration and binding. Keep partial guard close retryable.
+- `tests/test_launch_ownership.py` — Regress database replacement/mode/schema changes, escaped connection handles, cross-registry registration, unlocked guard admission, lock-path replacement, and retry after partial controller close.
+- `CHANGELOG.md` — Record registry pinning, exact guard acquisition, lock replacement and retryable close fixes. These changes harden fixture ownership checks and do not qualify same-UID product containment or recovery.
+- `peach/launch_guard.py` — Revalidate the complete current process identity before guard registration, binding, launch evaluation, and close; keep duplicated guard lock descriptors close-on-exec. Production launch remains disabled and this does not establish same-UID isolation.
+- `peach/supervisor.py` — Require a one-use acquisition capability for controller construction, verify exact held workspace/common-Git locks throughout the lifecycle, bind controllers to their acquisition process identity, and retain bounded permit snapshot parsing and fail-closed revocation.
+- `tests/test_launch_ownership.py` — Cover direct and cross-binding controller construction rejection, forked and double-forked controller/guard rejection, lock ownership loss, parent-state preservation, re-exec descriptor closure, and malformed deep/oversized snapshot handling.
+- `CHANGELOG.md` — Record controller and guard process binding plus bounded snapshot fixes; same-UID containment and exact recovery remain unqualified.
+- `peach/supervisor.py` — Record revocation anomalies explicitly, preserve pre-existing origin/snapshot evidence, fence live permits from inconsistent pending or issued records, and reject inconsistent repeated revocation.
+- `tests/test_launch_ownership.py` — Cover matching-but-preexisting origins, malformed snapshots on repeated revoke, and recovery fencing of a pending record that retained permit evidence.
+- `CHANGELOG.md` — Record revocation anomaly handling and its fixture-only regression coverage; production containment and recovery remain unqualified.
+- `tests/test_launch_ownership.py` — Require a null revocation origin for fixture admission and add inconsistent-origin and repeated-revoke permit-retention regressions.
+- `peach/supervisor.py` — Preserve inconsistent revocation origin evidence and reject repeated revocation that encounters a retained permit.
+- `CHANGELOG.md` — Record revocation-origin and repeated-revoke invariant fixes.
+- `tests/test_launch_ownership.py` — Reject duplicate JSON keys in fixture permit snapshot admission and add revoked-issued missing/malformed snapshot regressions.
+- `peach/supervisor.py` — Retain the pre-revocation permit state and validate revoked snapshot evidence during recovery observation.
+- `CHANGELOG.md` — Record duplicate-key and revocation-origin fixes.
+- `tests/test_launch_ownership.py` — Reject existing fixture permit snapshots during fixture issuance and add malformed, missing and mismatched snapshot regressions.
+- `peach/supervisor.py` — Validate permit snapshot presence and contents by permit state during recovery observation, including consumed and revoked records.
+- `CHANGELOG.md` — Record snapshot preservation and recovery-diagnostic validation.
+- `tests/test_launch_ownership.py` — Snapshot fixture containment at permit issuance, recheck it before consumption and add a post-issuance cgroup-mismatch regression.
+- `CHANGELOG.md` — Record the fixture admission permit-snapshot recheck.
+- `peach/supervisor.py` — Remove fixture binding and permit APIs from production `Controller`; production permit issuance and reattachment now fail explicitly until independently qualified evidence exists.
+- `tests/test_launch_ownership.py` — Move synthetic containment and permit setup to test-only helpers; assert that production controllers expose neither fixture binding nor fixture permit APIs.
+- `tests/test_supervisor.py` — Move synthetic supervisor binding setup to test-only SQL fixtures.
+- `docs/IP04B_ROOTLESS_DESIGN_PROPOSAL_20261206.md` — Preserve owner decision and PBD-02/provider compatibility as open qualification gates.
+- `CHANGELOG.md` — Record the independent review follow-up and the retained production blockers.
+- `docs/IP04B_ROOTLESS_DESIGN_PROPOSAL_20261206.md` — Record the same-UID threat model, exact IPC/detached-writer barriers, provider compatibility gates and not-qualified status from the independent security review.
+- `peach/supervisor.py` — Persist and require complete exact unit, cgroup, host, boot and explicitly marked fixture-sandbox binding fields; production permit issuance and reattachment remain disabled and partial or mismatched evidence blocks fixture admission.
+- `peach/launch_guard.py` — Reject explicitly marked fixture containment and retain the existing fail-closed production-launch denial; no production isolation boundary is claimed.
+- `tests/test_launch_ownership.py` — Add exact-binding, mismatched-cgroup, rebind and replay regression coverage.
+- `tests/test_supervisor.py` — Add exact synthetic containment binding to supervisor recovery fixtures.
+- `CHANGELOG.md` — Record the security-review contract fixes and preserved production-launch blocker.
+- `docs/IP04B_ROOTLESS_DESIGN_PROPOSAL_20261206.md` — Propose an ordinary-user containment architecture and qualification gates, retaining the approved single-writer and recovery requirements and the existing Copilot sandbox decision.
+- `CHANGELOG.md` — Record the proposed design correction; no production isolation or validation PASS is claimed.
+- `peach/supervisor.py` — Add transactional recovery revocation for an unconsumed permit, bound to the recorded workspace, without requiring locks still held by a surviving guard or clearing the unresolved attempt. This does not implement guard termination, reattachment, or the protected broker.
+- `tests/test_launch_ownership.py` — Exercise recovery revocation with a surviving guard, replayed revocation, a consumed permit, a competing admission, and an unrelated workspace.
+- `CHANGELOG.md` — Record the recovery revocation work: 28 focused ownership tests passed; the full 268-test suite passed with two skips. Changed-file Ruff, compileall, and `git diff --check` passed. Production launching remains disabled.
+- `CHANGELOG.md` — Correct the environment evidence: outside the sandbox, both systemd buses are reachable and the controlled user-scope probe passed, including a detached child and cancellation; the exact test unit subsequently reported `not-found/inactive/dead` and no remaining matching test processes were found. This same-UID probe does not establish the production security boundary. System unit management requires authentication, `sudo -n` requires a password, and no `newuidmap` or `newgidmap` was found. A single-UID user namespace can be created, but that alone does not provide a distinct host role identity.
+- `peach/launch_guard.py` — Remove fixture-only process recording from the production guard; production launch remains disabled until an isolated broker and recovery protocol exist.
+- `tests/test_launch_ownership.py` — Keep fixture process recording in the test guard and check that a denied production launch retains work and blocks a later controller.
+- `tests/test_supervisor.py` — Keep synthetic process evidence in test code and cover missing or unreadable membership and uncertain unit state in the test-only scope probe.
+- `CHANGELOG.md` — Record the additional fail-closed and fixture-boundary work. In the current sandbox, both systemd buses returned `Operation not permitted`, cgroup v2 was read-only, and `sudo -n -l` reported no-new-privileges; no production scope, broker, restart, V-06 product receipt, or V-07 trial was established by these checks.
+- `CHANGELOG.md` — Record validation: 24 ownership tests passed, 12 supervisor tests ran with one systemd-host skip, and the full 264-test suite passed with two skips. Changed-file Ruff, compileall, and `git diff --check` passed; mocked scope tests and fixture cgroup files are not host containment evidence.
+
+- `peach/supervisor.py` — Remove systemd scope start/cancel code from the production module; retain only durable ownership and process observation primitives. This closes the direct same-UID scope-launch route.
+- `peach/launch_guard.py` — Remove the public synthetic fixture factory and arbitrary callback admission; non-fixture guards derive identity from the current process and reject mismatches.
+- `tests/test_supervisor.py` — Move systemd user-scope startup, observation and cancellation into test-only host probe code.
+- `tests/test_launch_ownership.py` — Move synthetic identities and arbitrary callback execution into a test-only guard subclass; verify production `LaunchGuard` exposes no callback admission API.
+- `CHANGELOG.md` — Record removal of production bypass routes. Product launching remains disabled pending a distinct-identity system-service broker and durable exact-scope recovery.
+- `peach/supervisor.py` — Normalize unreadable host/boot/proc identity evidence to `OwnershipError`.
+- `tests/test_supervisor.py` — Add stop failure with verified unit removal, reset-failed failure, startup verification cleanup, and current-identity I/O failure regressions.
+- `CHANGELOG.md` — Record IP-04B cleanup error coverage; production broker isolation and durable restart reattachment remain outstanding.
+
+- `peach/supervisor.py` — Tighten scope cleanup and membership proof: validate exact unit names, stop the named unit after launch verification failures, require complete readable cgroup traversal, and verify systemd's active state and ControlGroup before accepting emptiness.
+- `peach/launch_guard.py` — Fail closed before consuming a permit when production launch lacks a distinct-identity system service broker and durable scope recovery.
+- `tests/test_launch_ownership.py` — Verify production scope launch is denied without consuming its permit when the isolation broker is unavailable.
+- `tests/test_supervisor.py` — Exercise strict cgroup subtree enumeration and uncertain membership handling.
+- `CHANGELOG.md` — Record IP-04B review repairs; same-UID user-bus isolation and restart recovery remain qualification blockers.
+- `peach/supervisor.py` — Mark user-scope launch as a private host-probe primitive; require active scopes to report an exact ControlGroup and accept an absent scope only with systemd `not-found/inactive/dead` evidence and no stale cgroup directory.
+- `peach/launch_guard.py` — Derive production guard identity from the current Linux process, reject caller-supplied mismatches, and restrict arbitrary callback admission to explicit fixture guards.
+- `tests/test_launch_ownership.py` — Cover derived guard identity, fixture-only callback admission, and preservation of an unconsumed permit when production launch is unavailable.
+- `tests/test_supervisor.py` — Use the private host-probe primitive for the real Ubuntu scope test.
+- `CHANGELOG.md` — Record isolation-boundary follow-up; durable exact-scope restart attachment remains unimplemented and product launch remains disabled.
+
+- `peach/supervisor.py` — Add read-only Linux process identity/recovery observations and a systemd user-scope controller that inspects cgroup descendants, cancels only its named scope, and fails closed when membership is uncertain.
+- `peach/launch_guard.py` — Add permit-fenced launch into an explicitly named Ubuntu scope; the caller must isolate scope controls from the launched role.
+- `tests/test_supervisor.py` — Exercise controlled child exit, PID/boot mismatch, detached cgroup membership, uncertain membership and unresolved ownership after registry reopen.
+- `CHANGELOG.md` — Record IP-04B containment and recovery code; actual product qualification remains pending until the guard/control boundary and host restart evidence are established.
 
 - `peach/supervisor.py` — Serialize controller mutations with close, retain workspace/common-Git locks through Guard handoff, release locks after the closed-state transition, and reject incompatible SQLite schemas; preserve full workspace verification and sibling-worktree coordination.
 - `peach/launch_guard.py` — Retain controller lock handles for the Guard lifetime and verify workspace identity around permit admission, fixture action, and process recording.
