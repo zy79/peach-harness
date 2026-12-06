@@ -2,6 +2,16 @@
 
 ## 2026-12-06
 
+- `peach/supervisor.py` — Serialize controller mutations with close, retain workspace/common-Git locks through Guard handoff, release locks after the closed-state transition, and reject incompatible SQLite schemas; preserve full workspace verification and sibling-worktree coordination.
+- `peach/launch_guard.py` — Retain controller lock handles for the Guard lifetime and verify workspace identity around permit admission, fixture action, and process recording.
+- `tests/test_launch_ownership.py` — Cover controller lifecycle races, Guard lock retention, workspace replacement around admission/actions, release ordering, and stale SQLite schemas.
+- `CHANGELOG.md` — Record the IP-04A review repairs and regression coverage.
+
+- `peach/supervisor.py` — Add fixture-scoped durable launch intents, exclusive workspace ownership, identity bindings and one-shot permit issuance and fencing.
+- `peach/launch_guard.py` — Register guard identities and serialize durable permit consumption against fencing for controlled fixture actions.
+- `tests/test_launch_ownership.py` — Cover alias and duplicate-controller rejection, unresolved intents, stale permits, process identity, failed actions and admission/fencing races.
+- `CHANGELOG.md` — Record the IP-04A fixture ownership implementation and tests.
+
 - `docs/PROJECT_CONTEXT.md` — Record the independent no-findings IP-03C re-review, fixture-only V-09 limit, current test evidence and the IP-04A dependency awaiting authorization.
 - `CHANGELOG.md` — Record the project-context update after the IP-03C review verdict.
 - `peach/checks.py` — Require cumulative selection to match the confirmed plan's contiguous source-order prefix; verify a complete indexed fixture attempt set; issue results as sealed synthetic-fixture evidence; preserve typed plan-drift previews.
