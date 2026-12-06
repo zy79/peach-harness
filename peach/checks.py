@@ -9,7 +9,9 @@ trusted verifier accepts a stored qualification record bound to the supervisor,
 host, test mode and required capabilities. The opt-in unqualified mode exists
 only for synthetic fixtures and must not be used as product evidence.
 
-Required-check selection and cumulative receipt evaluation belong to IP-03C.
+Required-check selection and cumulative receipt evaluation connect confirmed
+contracts to explicit history and execution interfaces. Only synthetic fixture
+adapters are integrated here; product acceptance remains unavailable.
 Process containment and recovery qualification belong to IP-04. Callers must
 keep the workspace at a quiet sequential checkpoint and prevent another PEACH
 writer from using it until dispatch and reconciliation finish.
@@ -27,7 +29,7 @@ import re
 import shutil
 import stat
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
@@ -39,6 +41,13 @@ from .candidate import (
     load_candidate_seal,
     materialize_candidate,
     verify_candidate,
+)
+from .plan import (
+    PlanMapping,
+    PlanReconciliationRequired,
+    SourceSpan,
+    SourceText,
+    load_confirmed_plan,
 )
 from .workspace import ManagedWorkspace
 
@@ -111,6 +120,14 @@ class DuplicateCheckAttemptError(CheckExecutionError):
 
 class CheckReceiptPublicationError(CheckExecutionError):
     """Execution was observed but durable evidence could not be published."""
+
+
+class CheckContractConfirmationError(CheckExecutionError, ValueError):
+    """A proposed check contract cannot be bound to a confirmed plan."""
+
+
+class CheckReceiptVerificationError(CheckExecutionError):
+    """A receipt or its referenced evidence cannot establish a passing run."""
 
 
 class SupervisorQualificationVerifier(Protocol):
@@ -218,6 +235,446 @@ class CheckDefinition:
             "no_op_pattern": self.no_op_pattern,
             "declared_outputs": list(self.declared_outputs),
         }
+
+
+@dataclass(frozen=True)
+class CheckContractSource:
+    """Bind one executable check definition to an exact mapped check field."""
+
+    step_id: str
+    source: SourceText
+    check: CheckDefinition
+
+
+def confirm_check_contracts(
+    store: ArtifactStore,
+    plan_digest: str,
+    contracts: tuple[CheckContractSource, ...],
+    *,
+    confirmed_by: str,
+) -> str:
+    """Persist owner-confirmed executable contracts for every mapped check field.
+
+    The caller must authenticate the Owner, display the exact definitions and
+    source references, and retain the resulting digest as the approval record.
+    This has the same external Owner-authentication boundary as ``confirm_plan``.
+    The authenticated Owner must match the Owner who confirmed the plan.
+    Each dispatchable step must have mapped check fields and each field must be
+    covered by at least one contract. Several contracts may cite the same field.
+    This record establishes neither accepted-step history nor test execution.
+
+    A plan path that has changed since this record's referenced confirmation
+    requires a fresh confirmation; no applicability across amendments is inferred.
+    """
+    document = _check_contract_document(store, plan_digest, contracts, confirmed_by)
+    return store.publish(_json_bytes(document))
+
+
+def _check_contract_document(
+    store: ArtifactStore,
+    plan_digest: str,
+    contracts: tuple[CheckContractSource, ...],
+    confirmed_by: str,
+) -> dict[str, object]:
+    """Validate coverage and build the exact owner confirmation document."""
+    if not isinstance(confirmed_by, str) or not confirmed_by.strip():
+        raise CheckContractConfirmationError("A verified Owner identity is required")
+    plan = load_confirmed_plan(store, plan_digest)
+    if plan.artifact_digest != plan_digest:
+        raise CheckContractConfirmationError("Confirm contracts against the current plan record")
+    if confirmed_by.strip() != plan.confirmed_by:
+        raise CheckContractConfirmationError(
+            "Check contracts must be confirmed by the plan Owner"
+        )
+    if not isinstance(contracts, tuple) or not contracts:
+        raise CheckContractConfirmationError("Confirmed check contracts are required")
+    required: set[tuple[str, bytes]] = set()
+    for item in plan.mapping.dispatchable_items:
+        if not item.checks:
+            raise CheckContractConfirmationError(f"Step {item.id} has no mapped checks")
+        required.update((item.id, _json_bytes(asdict(source))) for source in item.checks)
+    if not required:
+        raise CheckContractConfirmationError("The plan has no dispatchable check fields")
+    covered: set[tuple[str, bytes]] = set()
+    entries = []
+    seen: set[CheckContractSource] = set()
+    for contract in contracts:
+        if (
+            not isinstance(contract, CheckContractSource)
+            or not isinstance(contract.check, CheckDefinition)
+            or not isinstance(contract.source, SourceText)
+            or not isinstance(contract.source.source_span, SourceSpan)
+            or not isinstance(contract.step_id, str)
+        ):
+            raise CheckContractConfirmationError("Invalid check contract")
+        source_key = (contract.step_id, _json_bytes(asdict(contract.source)))
+        if source_key not in required or contract in seen:
+            raise CheckContractConfirmationError("Invalid or duplicate check source reference")
+        seen.add(contract)
+        covered.add(source_key)
+        entries.append({
+            "step_id": contract.step_id,
+            "source": asdict(contract.source),
+            "check": asdict(contract.check),
+        })
+    if covered != required:
+        raise CheckContractConfirmationError("Every mapped check field requires confirmation")
+    return {
+        "format": "peach-confirmed-check-contracts-1",
+        "plan_digest": plan_digest,
+        "execution_revision": plan.execution_revision,
+        "confirmed_by": confirmed_by.strip(),
+        "contracts": entries,
+    }
+
+
+def load_check_contracts(
+    store: ArtifactStore, digest: str
+) -> tuple[str, tuple[CheckContractSource, ...]]:
+    """Reopen confirmed contracts and revalidate their plan and source coverage.
+
+    The caller must obtain ``digest`` from the trusted Owner approval record;
+    content addressing alone does not authenticate who approved an artifact.
+    Returns the referenced plan digest and source-bound contracts.
+    """
+    try:
+        document = _strict_json_loads(store.read(digest))
+        if not isinstance(document, dict) or set(document) != {
+            "format", "plan_digest", "execution_revision", "confirmed_by", "contracts"
+        } or document["format"] != "peach-confirmed-check-contracts-1":
+            raise CheckContractConfirmationError("Invalid check confirmation document")
+        if not isinstance(document["contracts"], list):
+            raise CheckContractConfirmationError("Invalid check contract list")
+        contracts = []
+        for entry in document["contracts"]:
+            if not isinstance(entry, dict) or set(entry) != {"step_id", "source", "check"}:
+                raise CheckContractConfirmationError("Invalid check contract entry")
+            source = entry["source"]
+            check = dict(entry["check"])
+            check["command"] = tuple(check["command"])
+            check["environment"] = tuple(tuple(pair) for pair in check["environment"])
+            check["declared_outputs"] = tuple(check["declared_outputs"])
+            contracts.append(CheckContractSource(
+                step_id=entry["step_id"],
+                source=SourceText(
+                    text=source["text"], source_span=SourceSpan(**source["source_span"])
+                ),
+                check=CheckDefinition(**check),
+            ))
+        result = tuple(contracts)
+        expected = _check_contract_document(
+            store, document["plan_digest"], result, document["confirmed_by"]
+        )
+        if _json_bytes(expected) != _json_bytes(document):
+            raise CheckContractConfirmationError("Check confirmation does not match its source")
+        return document["plan_digest"], result
+    except (OSError, ValueError, TypeError, KeyError, RecursionError) as error:
+        raise CheckContractConfirmationError("Cannot reopen check confirmation") from error
+
+
+@dataclass(frozen=True)
+class RequiredCheck:
+    """A complete check contract and every confirmed source that requires it."""
+
+    check: CheckDefinition
+    sources: tuple[CheckContractSource, ...]
+
+
+def _select_cumulative_checks(
+    contracts: tuple[CheckContractSource, ...],
+    mapping: PlanMapping,
+    current_step: str,
+    accepted_steps: tuple[str, ...],
+) -> tuple[RequiredCheck, ...]:
+    """Calculate a check set from source-bound contracts and supplied history.
+
+    The source order in the confirmed mapping determines the contiguous prefix:
+    every earlier dispatchable item must be accepted and the current item must
+    be the next unresolved one. This calculation does not authenticate the plan
+    or acceptance history. Product integration must obtain the mapping from the
+    confirmed plan and accepted steps from the transactional authority.
+    """
+    if (
+        not isinstance(contracts, tuple)
+        or not contracts
+        or not isinstance(mapping, PlanMapping)
+        or mapping.ambiguities
+        or not isinstance(current_step, str)
+        or not current_step.strip()
+        or not isinstance(accepted_steps, tuple)
+        or any(not isinstance(step, str) or not step.strip() for step in accepted_steps)
+        or len(set(accepted_steps)) != len(accepted_steps)
+        or current_step in accepted_steps
+    ):
+        raise CheckContractConfirmationError("Invalid cumulative check inputs")
+    if any(not isinstance(contract, CheckContractSource) for contract in contracts):
+        raise CheckContractConfirmationError("Invalid check contract source")
+    ordered_steps = tuple(item.id for item in mapping.dispatchable_items)
+    if not ordered_steps or len(set(ordered_steps)) != len(ordered_steps):
+        raise CheckContractConfirmationError("Invalid confirmed plan step order")
+    try:
+        current_index = ordered_steps.index(current_step)
+    except ValueError as error:
+        raise CheckContractConfirmationError(
+            "Current step is absent from confirmed plan"
+        ) from error
+    if accepted_steps != ordered_steps[:current_index]:
+        raise CheckContractConfirmationError(
+            "Accepted history must be the contiguous prefix before the current step"
+        )
+    available = {contract.step_id for contract in contracts}
+    selected_steps = {current_step, *accepted_steps}
+    if not selected_steps.issubset(available):
+        raise CheckContractConfirmationError("A required step has no check contracts")
+    grouped: dict[CheckDefinition, list[CheckContractSource]] = {}
+    for contract in contracts:
+        if contract.step_id in selected_steps:
+            grouped.setdefault(contract.check, []).append(contract)
+    return tuple(
+        RequiredCheck(check, tuple(sources)) for check, sources in grouped.items()
+    )
+
+
+@dataclass(frozen=True)
+class CheckReceiptBinding:
+    """One receipt and expected bindings supplied by an execution record."""
+
+    receipt: CheckReceipt
+    environment_identity: str
+    executed_command_digest: str
+
+
+@dataclass(frozen=True)
+class FixtureAcceptedHistorySnapshot:
+    """Synthetic complete history for one confirmed plan fixture.
+
+    This value records test input only and provides no proof of product
+    acceptance or of the provider's completeness.
+    """
+
+    plan_digest: str
+    current_step: str
+    accepted_steps: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class FixtureCurrentExecutionSnapshot:
+    """Synthetic complete observed attempts for one candidate evaluation.
+
+    The fixture attempt index must enumerate each supplied observation,
+    including failures. This synthetic index provides no product authority.
+    """
+
+    plan_digest: str
+    candidate_digest: str
+    evaluation_id: str
+    bindings: tuple[CheckReceiptBinding, ...]
+    attempt_ids: tuple[str, ...]
+    attempt_set_digest: str
+    complete: bool
+
+
+class FixtureAcceptedHistoryAuthority(Protocol):
+    """Provide controlled synthetic history; this adapter is not product authority."""
+
+    def snapshot(self) -> FixtureAcceptedHistorySnapshot:
+        """Return fixture history or raise if unavailable."""
+
+
+class FixtureCurrentExecutionAuthority(Protocol):
+    """Provide controlled synthetic execution records and a completeness index."""
+
+    def snapshot(self) -> FixtureCurrentExecutionSnapshot:
+        """Return fixture execution records or raise if unavailable."""
+
+
+_FIXTURE_EVIDENCE_SEAL = object()
+
+
+@dataclass(frozen=True, init=False)
+class FixtureCumulativeEvidence:
+    """Sealed result for tests; it cannot stand in for product acceptance evidence."""
+
+    plan_digest: str
+    candidate_digest: str
+    evaluation_id: str
+    attempt_set_digest: str
+    required_checks: tuple[RequiredCheck, ...]
+    evidence_kind: Literal["synthetic_fixture"]
+
+    def __init__(
+        self,
+        plan_digest: str,
+        candidate_digest: str,
+        evaluation_id: str,
+        attempt_set_digest: str,
+        required_checks: tuple[RequiredCheck, ...],
+        *,
+        _seal: object,
+    ) -> None:
+        """Create fixture evidence only through the fixture verifier."""
+        if _seal is not _FIXTURE_EVIDENCE_SEAL:
+            raise TypeError("Fixture cumulative evidence is issued by its verifier")
+        object.__setattr__(self, "plan_digest", plan_digest)
+        object.__setattr__(self, "candidate_digest", candidate_digest)
+        object.__setattr__(self, "evaluation_id", evaluation_id)
+        object.__setattr__(self, "attempt_set_digest", attempt_set_digest)
+        object.__setattr__(self, "required_checks", required_checks)
+        object.__setattr__(self, "evidence_kind", "synthetic_fixture")
+
+
+def _attempt_set_digest(attempt_ids: tuple[str, ...]) -> str:
+    """Return the canonical digest of an ordered complete attempt index."""
+    return _digest(_json_bytes(list(attempt_ids)))
+
+
+def verify_fixture_cumulative_checks(
+    store: ArtifactStore,
+    workspace: ManagedWorkspace,
+    contract_digest: str,
+    history_authority: FixtureAcceptedHistoryAuthority,
+    execution_authority: FixtureCurrentExecutionAuthority,
+) -> FixtureCumulativeEvidence:
+    """Verify cumulative checks using controlled synthetic authority adapters.
+
+    The fixture harness controls the contract approval digest, history, ordered
+    complete-attempt index and execution records. The adapters are synthetic and
+    never product authorities. The result has a separate sealed type so it
+    cannot be supplied as product cumulative evidence. Product integration must
+    use real plan, acceptance, execution and qualification authorities.
+    """
+    try:
+        plan_digest, contracts = load_check_contracts(store, contract_digest)
+        history = history_authority.snapshot()
+        execution = execution_authority.snapshot()
+    except PlanReconciliationRequired:
+        raise
+    except Exception as error:
+        # Adapter failures are an unavailable authority, never an empty history.
+        raise CheckReceiptVerificationError(
+            "Fixture authority or plan unavailable"
+        ) from error
+    if (
+        not isinstance(history, FixtureAcceptedHistorySnapshot)
+        or not isinstance(execution, FixtureCurrentExecutionSnapshot)
+        or history.plan_digest != plan_digest
+        or execution.plan_digest != plan_digest
+    ):
+        raise CheckReceiptVerificationError("Ambiguous plan or authority snapshot")
+    try:
+        required = _select_cumulative_checks(
+            contracts, load_confirmed_plan(store, plan_digest).mapping,
+            history.current_step, history.accepted_steps,
+        )
+        _verify_attempt_index(execution)
+        _verify_cumulative_checks(
+            store, workspace, required, execution.bindings,
+            candidate_digest=execution.candidate_digest,
+            evaluation_id=execution.evaluation_id,
+        )
+    except CheckContractConfirmationError as error:
+        raise CheckReceiptVerificationError("Invalid applicable history") from error
+    try:
+        reloaded_plan, reloaded_contracts = load_check_contracts(store, contract_digest)
+    except PlanReconciliationRequired:
+        raise
+    except Exception as error:
+        # Source availability and plan drift must still hold after verification.
+        raise CheckReceiptVerificationError(
+            "Fixture plan became unavailable"
+        ) from error
+    if reloaded_plan != plan_digest or reloaded_contracts != contracts:
+        raise CheckReceiptVerificationError("Fixture plan changed during verification")
+    return FixtureCumulativeEvidence(
+        plan_digest=plan_digest,
+        candidate_digest=execution.candidate_digest,
+        evaluation_id=execution.evaluation_id,
+        attempt_set_digest=execution.attempt_set_digest,
+        required_checks=required,
+        _seal=_FIXTURE_EVIDENCE_SEAL,
+    )
+
+
+def _verify_attempt_index(snapshot: FixtureCurrentExecutionSnapshot) -> None:
+    """Require the fixture execution index to enumerate every supplied attempt."""
+    if (
+        snapshot.complete is not True
+        or not isinstance(snapshot.attempt_ids, tuple)
+        or not snapshot.attempt_ids
+        or any(
+            not isinstance(item, str) or not item.strip()
+            for item in snapshot.attempt_ids
+        )
+        or len(set(snapshot.attempt_ids)) != len(snapshot.attempt_ids)
+        or not isinstance(snapshot.bindings, tuple)
+        or any(
+            not isinstance(binding, CheckReceiptBinding)
+            or not isinstance(binding.receipt, CheckReceipt)
+            for binding in snapshot.bindings
+        )
+        or tuple(
+            binding.receipt.attempt_id for binding in snapshot.bindings
+        ) != snapshot.attempt_ids
+        or snapshot.attempt_set_digest != _attempt_set_digest(snapshot.attempt_ids)
+    ):
+        raise CheckReceiptVerificationError(
+            "Fixture execution snapshot is incomplete or has an invalid attempt index"
+        )
+
+
+def _verify_cumulative_checks(
+    store: ArtifactStore,
+    workspace: ManagedWorkspace,
+    required: tuple[RequiredCheck, ...],
+    bindings: tuple[CheckReceiptBinding, ...],
+    *,
+    candidate_digest: str,
+    evaluation_id: str,
+) -> None:
+    """Verify all supplied attempts and require one current pass per check.
+
+    This fixture calculation assumes selection and execution bindings come
+    from controlled test authorities. It does not establish product acceptance
+    or qualification. Every indexed supplied attempt is checked, so a later
+    pass cannot erase a failure in a complete fixture evidence set.
+    """
+    if (
+        not isinstance(required, tuple)
+        or not required
+        or not isinstance(bindings, tuple)
+    ):
+        raise CheckReceiptVerificationError(
+            "Cumulative checks and receipts are required"
+        )
+    if any(
+        not isinstance(item, RequiredCheck) or not item.sources for item in required
+    ):
+        raise CheckReceiptVerificationError("Invalid required check set")
+    checks = {item.check.identity: item.check for item in required}
+    if len(checks) != len(required):
+        raise CheckReceiptVerificationError("Ambiguous required check identities")
+    seen: set[str] = set()
+    attempts: set[str] = set()
+    for binding in bindings:
+        if not isinstance(binding, CheckReceiptBinding) or not isinstance(
+            binding.receipt, CheckReceipt
+        ):
+            raise CheckReceiptVerificationError("Invalid cumulative receipt binding")
+        receipt = binding.receipt
+        check = checks.get(receipt.check_identity)
+        if check is None or receipt.attempt_id in attempts:
+            raise CheckReceiptVerificationError("Unexpected or duplicate check attempt")
+        attempts.add(receipt.attempt_id)
+        verify_check_receipt(
+            store, workspace, receipt, check,
+            candidate_digest=candidate_digest,
+            evaluation_id=evaluation_id,
+            environment_identity=binding.environment_identity,
+            executed_command_digest=binding.executed_command_digest,
+        )
+        seen.add(receipt.check_identity)
+    if seen != set(checks):
+        raise CheckReceiptVerificationError("Missing required check receipts")
 
 
 @dataclass(frozen=True)
@@ -351,6 +808,7 @@ class CheckReceipt:
     attempt_id: str
     environment_identity: str
     executed_command_digest: str
+    environment_keys: tuple[str, ...]
     process_id: int | None
     candidate_view_digest: str | None
     supervisor_identity: str
@@ -377,6 +835,258 @@ class CheckReceipt:
     reconciliation_path: str | None
 
 
+def verify_check_receipt(
+    store: ArtifactStore,
+    workspace: ManagedWorkspace,
+    receipt: CheckReceipt,
+    check: CheckDefinition,
+    *,
+    candidate_digest: str,
+    evaluation_id: str,
+    environment_identity: str,
+    executed_command_digest: str,
+) -> None:
+    """Verify one observed passing receipt and its content-addressed evidence.
+
+    The caller must obtain the expected check, environment and command bindings
+    from a trusted dispatch context, and the receipt reference from a trusted
+    execution record. A digest or a caller-created receipt alone does not prove
+    execution provenance. This operation does not select required checks,
+    establish accepted-step history, or authorize acceptance. Fixture receipts
+    remain fixture evidence and must not be promoted to product evidence.
+
+    Raises CheckReceiptVerificationError for missing, inconsistent, stale or
+    non-passing evidence; candidate verification errors also block use.
+    """
+    if not isinstance(receipt, CheckReceipt) or not isinstance(check, CheckDefinition):
+        raise CheckReceiptVerificationError("Invalid receipt or check definition")
+    _validate_receipt_summary(receipt)
+    if receipt.product_qualified:
+        raise CheckReceiptVerificationError(
+            "Product receipt verification requires the IP-04 trusted qualification authority"
+        )
+    if any(
+        not isinstance(value, str) or not _DIGEST_RE.fullmatch(value)
+        for value in (candidate_digest, environment_identity, executed_command_digest)
+    ) or not isinstance(evaluation_id, str) or not evaluation_id.strip():
+        raise CheckReceiptVerificationError("Invalid expected receipt bindings")
+    if (
+        receipt.check_id != check.check_id
+        or receipt.check_identity != check.identity
+        or receipt.candidate_digest != candidate_digest
+        or receipt.evaluation_id != evaluation_id
+        or receipt.environment_identity != environment_identity
+        or receipt.executed_command_digest != executed_command_digest
+    ):
+        raise CheckReceiptVerificationError("Receipt bindings do not match")
+    try:
+        seal = verify_candidate(store, candidate_digest, workspace)
+        files, directories = _expected_view(seal)
+        if receipt.candidate_view_digest != _view_digest(files, directories):
+            raise CheckReceiptVerificationError("Candidate view does not match seal")
+        document = _strict_json_loads(store.read(receipt.digest))
+        expected = asdict(receipt)
+        del expected["digest"]
+        expected["supervisor_capabilities"] = list(receipt.supervisor_capabilities)
+        expected["environment_keys"] = list(receipt.environment_keys)
+        expected["format"] = _RECEIPT_FORMAT
+        if (
+            not isinstance(document, dict)
+            or set(document) != set(expected)
+            or document.get("format") != _RECEIPT_FORMAT
+        ):
+            raise CheckReceiptVerificationError("Invalid receipt document")
+        if _json_bytes(document) != _json_bytes(expected):
+            raise CheckReceiptVerificationError("Receipt summary differs from artifact")
+        marker = _attempt_marker(receipt.attempt_id)
+        if receipt.attempt_marker_digest != _digest(marker) or store.read(
+            receipt.attempt_marker_digest
+        ) != marker:
+            raise CheckReceiptVerificationError("Invalid attempt marker")
+        stdout = store.read(receipt.stdout_digest)
+        stderr = store.read(receipt.stderr_digest)
+        native = store.read(receipt.native_evidence_digest)
+        manifest = _strict_json_loads(store.read(receipt.output_manifest_digest))
+        if (
+            not isinstance(manifest, dict)
+            or set(manifest) != {"format", "declared_outputs", "directories", "files"}
+            or manifest.get("format") != _OUTPUT_FORMAT
+            or manifest.get("declared_outputs") != list(check.declared_outputs)
+            or manifest.get("directories")
+            != sorted(
+                {
+                    "/".join(path.split("/")[:index])
+                    for path in check.declared_outputs
+                    for index in range(1, len(path.split("/")))
+                }
+            )
+            or not isinstance(manifest.get("files"), list)
+            or any(not isinstance(entry, dict) for entry in manifest["files"])
+            or [entry.get("path") for entry in manifest["files"]]
+            != list(check.declared_outputs)
+        ):
+            raise CheckReceiptVerificationError("Invalid output manifest")
+        for entry in manifest["files"]:
+            if (
+                set(entry) != {"path", "digest", "size", "executable"}
+                or not isinstance(entry.get("digest"), str)
+                or not _DIGEST_RE.fullmatch(entry["digest"])
+            ):
+                raise CheckReceiptVerificationError("Invalid output manifest entry")
+            content = store.read(entry["digest"])
+            if (
+                type(entry.get("size")) is not int
+                or entry["size"] != len(content)
+                or type(entry.get("executable")) is not bool
+            ):
+                raise CheckReceiptVerificationError("Output artifact size mismatch")
+        observation = ObservedExecution(
+            command=check.command,
+            stdout=stdout,
+            stderr=stderr,
+            return_code=receipt.exit_code,
+            started_at=receipt.started_at,
+            ended_at=receipt.ended_at,
+            timed_out=receipt.timed_out,
+            process_tree_quiescent=receipt.process_tree_quiescent,
+            process_id=receipt.process_id,
+            process_group_id=receipt.process_group_id,
+            process_start_identity=receipt.process_start_identity,
+            native_evidence=native,
+        )
+        if (
+            receipt.outcome != "passed"
+            or _classify(
+                check,
+                observation,
+                candidate_integrity=receipt.candidate_input_integrity,
+                environment_integrity=receipt.execution_environment_integrity,
+                output_integrity=receipt.output_integrity,
+                product_qualified=receipt.product_qualified,
+                dispatch_error=receipt.error_type,
+            ) != "passed"
+            or receipt.reconciliation_path is not None
+        ):
+            raise CheckReceiptVerificationError("Receipt does not establish a passing check")
+    except (OSError, ValueError, TypeError, KeyError, RecursionError, CheckExecutionError) as error:
+        raise CheckReceiptVerificationError(
+            "Receipt evidence is unavailable or invalid"
+        ) from error
+
+
+def _validate_receipt_summary(receipt: CheckReceipt) -> None:
+    """Reject malformed in-memory receipt summaries before trusting fields."""
+    digest_fields = (
+        "digest",
+        "attempt_marker_digest",
+        "check_identity",
+        "candidate_digest",
+        "environment_identity",
+        "executed_command_digest",
+        "candidate_view_digest",
+        "output_manifest_digest",
+        "stdout_digest",
+        "stderr_digest",
+        "native_evidence_digest",
+    )
+    for name in digest_fields:
+        value = getattr(receipt, name)
+        if not isinstance(value, str) or not _DIGEST_RE.fullmatch(value):
+            raise CheckReceiptVerificationError(f"Invalid receipt digest: {name}")
+    for name in ("check_id", "evaluation_id", "attempt_id", "supervisor_identity"):
+        value = getattr(receipt, name)
+        if not isinstance(value, str) or not value.strip() or "\x00" in value:
+            raise CheckReceiptVerificationError(f"Invalid receipt field: {name}")
+    for name in (
+        "qualification_verifier_identity",
+        "supervisor_qualification_digest",
+        "process_start_identity",
+        "error_type",
+        "reconciliation_path",
+    ):
+        value = getattr(receipt, name)
+        if value is not None and (
+            not isinstance(value, str) or not value or "\x00" in value
+        ):
+            raise CheckReceiptVerificationError(f"Invalid receipt field: {name}")
+    if (
+        receipt.supervisor_qualification_digest is not None
+        and not _DIGEST_RE.fullmatch(receipt.supervisor_qualification_digest)
+    ):
+        raise CheckReceiptVerificationError(
+            "Invalid supervisor qualification digest"
+        )
+    if (
+        not isinstance(receipt.environment_keys, tuple)
+        or any(not isinstance(key, str) or not key for key in receipt.environment_keys)
+        or tuple(sorted(set(receipt.environment_keys))) != receipt.environment_keys
+    ):
+        raise CheckReceiptVerificationError("Invalid receipt environment keys")
+    if (
+        not isinstance(receipt.supervisor_capabilities, tuple)
+        or any(
+            not isinstance(capability, str) or not capability
+            for capability in receipt.supervisor_capabilities
+        )
+        or tuple(sorted(set(receipt.supervisor_capabilities)))
+        != receipt.supervisor_capabilities
+    ):
+        raise CheckReceiptVerificationError("Invalid receipt supervisor capabilities")
+    if type(receipt.product_qualified) is not bool:
+        raise CheckReceiptVerificationError("Invalid product qualification flag")
+    for name in ("timed_out", "process_tree_quiescent"):
+        if type(getattr(receipt, name)) is not bool:
+            raise CheckReceiptVerificationError(f"Invalid receipt boolean: {name}")
+    for name in (
+        "candidate_input_integrity",
+        "execution_environment_integrity",
+        "output_integrity",
+    ):
+        value = getattr(receipt, name)
+        if value is not None and type(value) is not bool:
+            raise CheckReceiptVerificationError(f"Invalid receipt boolean: {name}")
+    for name in ("process_id", "process_group_id"):
+        value = getattr(receipt, name)
+        if value is not None and not _valid_process_id(value):
+            raise CheckReceiptVerificationError(f"Invalid receipt process ID: {name}")
+    if receipt.exit_code is not None and type(receipt.exit_code) is not int:
+        raise CheckReceiptVerificationError("Invalid receipt exit code")
+    if receipt.outcome not in {"passed", "failed", "skipped", "no_op", "uncertain"}:
+        raise CheckReceiptVerificationError("Invalid receipt outcome")
+    parsed_timestamps: dict[str, datetime] = {}
+    for name in ("started_at", "ended_at"):
+        value = getattr(receipt, name)
+        if not isinstance(value, str):
+            raise CheckReceiptVerificationError(f"Missing receipt timestamp: {name}")
+        try:
+            canonical = _timestamp(value)
+        except CheckExecutionError as error:
+            raise CheckReceiptVerificationError(
+                f"Invalid receipt timestamp: {name}"
+            ) from error
+        if canonical != value:
+            raise CheckReceiptVerificationError(f"Non-canonical receipt timestamp: {name}")
+        try:
+            parsed_timestamps[name] = datetime.fromisoformat(value)
+        except (ValueError, OverflowError) as error:
+            raise CheckReceiptVerificationError(
+                f"Invalid receipt timestamp: {name}"
+            ) from error
+    if parsed_timestamps["ended_at"] < parsed_timestamps["started_at"]:
+        raise CheckReceiptVerificationError("Receipt end precedes its start")
+    if receipt.outcome == "passed" and (
+        receipt.exit_code != 0
+        or receipt.timed_out
+        or not receipt.process_tree_quiescent
+        or receipt.candidate_input_integrity is not True
+        or receipt.execution_environment_integrity is not True
+        or receipt.output_integrity is not True
+        or receipt.error_type is not None
+        or receipt.reconciliation_path is not None
+    ):
+        raise CheckReceiptVerificationError("Passing receipt has inconsistent status fields")
+
+
 def _digest(data: bytes) -> str:
     """Return the lowercase SHA-256 digest of ``data``."""
     return hashlib.sha256(data).hexdigest()
@@ -390,6 +1100,30 @@ def _json_bytes(value: object) -> bytes:
         separators=(",", ":"),
         ensure_ascii=True,
     ).encode("utf-8")
+
+
+def _strict_json_loads(data: bytes) -> object:
+    """Parse UTF-8 JSON without BOM, duplicate keys or non-standard constants."""
+
+    def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        parsed: dict[str, object] = {}
+        for key, value in pairs:
+            if key in parsed:
+                raise ValueError(f"Duplicate JSON object key: {key}")
+            parsed[key] = value
+        return parsed
+
+    def reject_constant(value: str) -> object:
+        raise ValueError(f"Non-standard JSON constant: {value}")
+
+    decoded = data.decode("utf-8", errors="strict")
+    if decoded.startswith("\ufeff"):
+        raise ValueError("JSON byte order mark is not permitted")
+    return json.loads(
+        decoded,
+        object_pairs_hook=unique_object,
+        parse_constant=reject_constant,
+    )
 
 
 def _validate_environment(values: tuple[tuple[str, str], ...]) -> None:
@@ -1072,11 +1806,14 @@ def _timestamp(value: str | None) -> str | None:
         raise CheckExecutionError("Supervisor returned an invalid timestamp")
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError as error:
+    except (ValueError, OverflowError) as error:
         raise CheckExecutionError("Supervisor returned an invalid timestamp") from error
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise CheckExecutionError("Supervisor timestamp has no UTC offset")
-    return parsed.astimezone(UTC).isoformat()
+    try:
+        return parsed.astimezone(UTC).isoformat()
+    except (ValueError, OverflowError) as error:
+        raise CheckExecutionError("Supervisor returned an invalid timestamp") from error
 
 
 def _now() -> str:
@@ -1636,6 +2373,7 @@ def execute_check(
             attempt_id=attempt_id,
             environment_identity=environment_identity,
             executed_command_digest=_digest(_json_bytes(list(resolved_command))),
+            environment_keys=tuple(sorted(environment)),
             process_id=process_id,
             process_group_id=process_group_id,
             process_start_identity=process_start_identity,

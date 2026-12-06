@@ -1,5 +1,32 @@
 # Changelog
 
+## 2026-12-06
+
+- `docs/PROJECT_CONTEXT.md` — Record the independent no-findings IP-03C re-review, fixture-only V-09 limit, current test evidence and the IP-04A dependency awaiting authorization.
+- `CHANGELOG.md` — Record the project-context update after the IP-03C review verdict.
+- `peach/checks.py` — Require cumulative selection to match the confirmed plan's contiguous source-order prefix; verify a complete indexed fixture attempt set; issue results as sealed synthetic-fixture evidence; preserve typed plan-drift previews.
+- `tests/test_candidate_checks.py` — Cover future steps and skipped predecessors, omitted failed attempts, historical receipts without a current run, fixture evidence separation, and typed drift previews.
+- `CHANGELOG.md` — Record the independent-review fixes for the IP-03C integration boundary.
+- `peach/checks.py` — Connect confirmed check contracts to explicit accepted-history and current-execution snapshot interfaces for controlled fixtures, verify the complete supplied cumulative receipt set, and keep product authorization unavailable.
+- `tests/test_candidate_checks.py` — Exercise the fixture integration with independently captured dispatch bindings, prior regression, missing current evidence, equivalent source references, authority failures and conflicting bindings.
+- `CHANGELOG.md` — Record the IP-03C fixture integration boundary and its evidence limitations.
+- `peach/checks.py` — Added a bounded verifier for one observed receipt, including candidate, check, evaluation, environment, command, artifact and observed-outcome checks. Cumulative selection and acceptance-history authority remain unimplemented.
+- `peach/checks.py` — Fail closed on product-qualified receipts without an IP-04 trust authority; require an exact receipt schema, canonical timestamps, strict field types, and exact canonical document comparison.
+- `tests/test_candidate_checks.py` — Cover current receipts, binding mismatches, tampered evidence and schemas, spoofed product qualification, malformed timestamps and exit-code types, and failed, skipped, no-op and uncertain outcomes.
+- `CHANGELOG.md` — Recorded the bounded IP-03C receipt verifier, follow-up hardening and the remaining cumulative-authority boundary.
+- `peach/checks.py` — Reject duplicate JSON keys and non-standard constants, enforce exact output-manifest schemas, validate optional qualification digests and timestamp ordering, and normalize timestamp overflow.
+- `tests/test_candidate_checks.py` — Cover duplicate JSON keys, non-standard constants, extra manifest fields, malformed qualification digests, reversed timestamps, and timestamp overflow.
+- `CHANGELOG.md` — Recorded the receipt parser and manifest validation follow-up.
+- `peach/checks.py` — Reject non-UTF-8 and BOM-prefixed receipt or output-manifest JSON and normalize excessive JSON nesting; add Owner-confirmed check-contract records bound to mapped plan sources and the confirmed plan revision. Accepted-step history and cumulative evaluation remain unimplemented.
+- `tests/test_candidate_checks.py` — Cover UTF-16/32, BOM and deeply nested evidence, plus check-contract approval, exact source coverage, reload and missing-plan behavior.
+- `CHANGELOG.md` — Recorded the parser review fixes and check-contract authority work.
+- `peach/checks.py` — Require the authenticated check-contract confirmer to match the Owner recorded in the confirmed plan, including when reloading an approval.
+- `tests/test_candidate_checks.py` — Cover Owner mismatches, forged confirmation records and safe reconfirmation after presentation-only plan changes.
+- `CHANGELOG.md` — Recorded the check-contract Owner binding review fix.
+- `peach/checks.py` — Add internal cumulative selection and receipt-set verification calculations with literal contract deduplication, retained source references and fail-closed handling of missing or failed receipts. These calculations do not authenticate accepted history or authorize acceptance.
+- `tests/test_candidate_checks.py` — Exercise cumulative selection, equivalent references, missing and stale receipts, and a later passing check alongside an earlier failure using synthetic evidence.
+- `CHANGELOG.md` — Recorded the cumulative calculation and fixture coverage; production acceptance history remains outstanding.
+
 ## 2026-12-05
 
 - `peach/checks.py` — Added confirmed-check identity and result contracts, fresh test views materialized from sealed candidates, a minimal environment without inherited values, explicit supervisor dispatch and qualification gates, observed outcome classification, replay-blocking attempt markers, captured stdout/stderr/native evidence, and content-addressed check receipts. Product dispatch remains blocked until the qualified supervisor boundary is supplied.

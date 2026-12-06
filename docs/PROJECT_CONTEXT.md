@@ -1,6 +1,6 @@
 # PEACH Project Context
 
-Last updated 2026-12-03 (Australia/Melbourne)
+Last updated 2026-12-06 (Australia/Melbourne)
 
 This document is a navigation and session-handover aid. It does not replace
 the approved requirements, owner decisions, validation evidence, or reviews.
@@ -45,6 +45,15 @@ Sources: [Requirements](PROJECT_REQUIREMENTS.md),
 - Independent system-design review returned design quality PASS and
   READY FOR IMPLEMENTATION PLANNING, with no new design finding. The current
   design matches the reviewed SHA-256 recorded in that report.
+- The approved implementation plan was independently reviewed and confirmed.
+  IP-03C's fixture integration boundary now has an independent no-findings
+  re-review and is ready for downstream IP-06B integration. This is fixture
+  evidence only: V-09 is not passed, and product history, execution and
+  qualification authorities remain unintegrated.
+- IP-03C changes remain uncommitted on branch `implementation` in
+  `peach/checks.py`, `tests/test_candidate_checks.py` and `CHANGELOG.md`.
+  Validation passed: 7 IP-03C tests, 20 adjacent receipt tests, and 228 tests
+  in the full suite with one skip.
 
 Sources: [Feasibility review history](FEASIBILITY_INDEPENDENT_REVIEW.md),
 [Requirements review](REQUIREMENTS_INDEPENDENT_REVIEW.md),
@@ -52,30 +61,18 @@ Sources: [Feasibility review history](FEASIBILITY_INDEPENDENT_REVIEW.md),
 [Validation results](TECHNICAL_VALIDATION_RESULTS.md),
 [Readiness assessment](SYSTEM_DESIGN_READINESS.md),
 [System design](SYSTEM_DESIGN_20261203.md),
-[Independent design review](SYSTEM_DESIGN_INDEPENDENT_REVIEW_20261203.md).
+[Independent design review](SYSTEM_DESIGN_INDEPENDENT_REVIEW_20261203.md),
+[Approved implementation plan](IMPLEMENTATION_PLAN_20261203.md),
+[Implementation-plan independent review](IMPLEMENTATION_PLAN_INDEPENDENT_REVIEW_20261203.md).
 
 ## Next Action and Remaining Gates
 
-Next, obtain authorization for a primary planning agent to create
-`docs/IMPLEMENTATION_PLAN_20261203.md` from the approved requirements,
-reviewed design and validation gates. Define ordered steps, dependencies,
-deliverables, required checks and acceptance criteria, with V-11 dummy
-acceptance before V-12 self-hosting. Prepare that plan for independent review
-and owner confirmation before execution. Implementation planning remains
-the next task awaiting authorization.
-
-The owner's planning instruction on 2026-12-03 requires an explicit
-self-iteration milestone. The plan must name the exact completed step after
-which PEACH can first execute its own plan, the first self-hosted step, and
-the later steps eligible for continued self-hosted development. Place this
-at the earliest point supported by its dependencies and qualification.
-Specify V-11 and the applicable production controls and project approvals
-as entry conditions, V-12 as the first self-hosting acceptance, and the
-separate conditions for unattended use. Include a handoff table of step IDs,
-execution method, evidence and remaining gates. Define how a pinned accepted
-runner operates on a separate candidate worktree, when an accepted candidate
-may become the next runner, and how failure recovery preserves workspace,
-state and evidence. Pending UI and 1.0 features retain their own gates.
+The approved implementation plan is under execution. IP-04A is the next
+dependency after IP-03C; it covers launch intent, permits and process ownership
+using controlled fixtures. It awaits explicit authorization. IP-06B is
+downstream of IP-04, IP-05 and IP-06A, so do not skip those dependencies.
+The supplied 2026-12-06 independent re-review reports no actionable findings
+for IP-03C and preserves the earlier cumulative-calculation-layer PASS.
 
 The owner selected Copilot's native sandbox. V-05 passed for the tested
 configuration. PBD-02 remains open for production launch and resume,
@@ -96,7 +93,9 @@ DC-01 native history settings and B-04 release placement remain pending.
 Sources: [Validation plan](TECHNICAL_VALIDATION_PLAN.md),
 [Validation results](TECHNICAL_VALIDATION_RESULTS.md),
 [Owner decisions](HUMAN_DECISIONS.md),
-[Independent design review](SYSTEM_DESIGN_INDEPENDENT_REVIEW_20261203.md).
+[Independent design review](SYSTEM_DESIGN_INDEPENDENT_REVIEW_20261203.md),
+[Approved implementation plan](IMPLEMENTATION_PLAN_20261203.md),
+[Implementation-plan independent review](IMPLEMENTATION_PLAN_INDEPENDENT_REVIEW_20261203.md).
 
 ## Document Index
 
@@ -113,6 +112,8 @@ Sources: [Validation plan](TECHNICAL_VALIDATION_PLAN.md),
 - `SYSTEM_DESIGN_READINESS.md`: current readiness assessment.
 - `SYSTEM_DESIGN_20261203.md`: primary system-design draft and independent review prompt.
 - `SYSTEM_DESIGN_INDEPENDENT_REVIEW_20261203.md`: design PASS, planning readiness and finding dispositions.
+- `IMPLEMENTATION_PLAN_20261203.md`: approved ordered implementation slices and gates.
+- `IMPLEMENTATION_PLAN_INDEPENDENT_REVIEW_20261203.md`: independent plan review and dispositions.
 - `../tests/fixtures/closed_loop_dummy_project/`: future end-to-end fixture.
 
 The approved requirements govern the feasibility report. The independent
