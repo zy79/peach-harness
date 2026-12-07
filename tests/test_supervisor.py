@@ -252,7 +252,14 @@ class SupervisorObservationTests(unittest.TestCase):
             private = root / "registry"
             private.mkdir(mode=0o700)
             registry = LaunchRegistry(private)
-            intent = LaunchIntent("attempt", "scope", "coder", "fresh", "checkpoint")
+            intent = LaunchIntent(
+                run_id="run",
+                attempt="attempt",
+                containment="scope",
+                role="coder",
+                mode="fresh",
+                checkpoint="checkpoint",
+            )
             controller = registry.acquire(workspace)
             controller.record_intent(intent)
             identity = current_identity(os.getpid())

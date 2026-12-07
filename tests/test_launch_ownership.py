@@ -353,7 +353,14 @@ class LaunchOwnershipTests(unittest.TestCase):
         registry.mkdir(mode=0o700)
         self.registry = LaunchRegistry(registry)
         self.identity = ProcessIdentity.current()
-        self.intent = LaunchIntent("attempt", "scope", "coder", "fresh", "checkpoint")
+        self.intent = LaunchIntent(
+            run_id="run",
+            attempt="attempt",
+            containment="scope",
+            role="coder",
+            mode="fresh",
+            checkpoint="checkpoint",
+        )
 
     def fixture_binding(self) -> ContainmentBinding:
         """Build exact synthetic containment evidence for ownership fixtures."""
@@ -2136,6 +2143,8 @@ class LaunchOwnershipTests(unittest.TestCase):
             guard.admit_fixture(token, replace_workspace)
 
     def test_full_intent_and_workspace_binding_at_each_stage(self) -> None:
+        with self.assertRaisesRegex(ValueError, "run_id"):
+            replace(self.intent, run_id="bad\nrun")
         controller = self.registry.acquire(self.workspace)
         self.addCleanup(controller.close)
         controller.record_intent(self.intent)
@@ -2143,8 +2152,11 @@ class LaunchOwnershipTests(unittest.TestCase):
         wrong_workspace.mkdir()
         subprocess.run(["git", "init", "-q", str(wrong_workspace)], check=True)
         wrong_identity = WorktreeIdentity.inspect(wrong_workspace)
-        variants = [replace(self.intent, **{field: "wrong"})
-                    for field in ("attempt", "containment", "role", "mode", "checkpoint")]
+        variants = [
+            replace(self.intent, **{field: "wrong"})
+            for field in ("run_id", "attempt", "containment", "mode", "checkpoint")
+        ]
+        variants.append(replace(self.intent, role="reviewer"))
         for intent in variants:
             with self.subTest(stage="register", intent=intent), self.assertRaises(OwnershipError):
                 FixtureLaunchGuard(self.registry, intent, controller.workspace, self.identity).register(controller)

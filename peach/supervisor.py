@@ -18,8 +18,25 @@ from contextlib import contextmanager
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Literal
 
 from .workspace import WorktreeIdentity
+
+RoleName = Literal["coder", "reviewer"]
+RoleInput = Literal["coder", "coding", "reviewer", "review"]
+_ROLE_ALIASES: dict[str, RoleName] = {
+    "coder": "coder",
+    "coding": "coder",
+    "reviewer": "reviewer",
+    "review": "reviewer",
+}
+
+
+def normalize_role(role: str) -> RoleName:
+    """Normalize existing coding/review labels to the shared role vocabulary."""
+    if not isinstance(role, str) or role not in _ROLE_ALIASES:
+        raise ValueError("role must identify the coder or reviewer")
+    return _ROLE_ALIASES[role]
 
 
 class OwnershipError(RuntimeError):
@@ -347,19 +364,26 @@ def observe_process(identity: ProcessIdentity) -> ProcessObservation:
 
 @dataclass(frozen=True)
 class LaunchIntent:
-    """Immutable fixture launch request and its preassigned containment scope."""
+    """Immutable run/attempt request and its preassigned containment scope."""
 
+    run_id: str
     attempt: str
     containment: str
-    role: str
+    role: RoleInput
     mode: str
     checkpoint: str
 
     def __post_init__(self) -> None:
-        """Require all intent bindings to be nonempty strings."""
+        """Require a run binding and canonicalize its role before persistence."""
         if any(not isinstance(value, str) or not value.strip()
                for value in asdict(self).values()):
             raise ValueError("Invalid launch intent")
+        for field in ("run_id", "attempt"):
+            identity = getattr(self, field)
+            if (len(identity) > 256
+                    or any(not character.isprintable() for character in identity)):
+                raise ValueError(f"Invalid launch {field} identity")
+        object.__setattr__(self, "role", normalize_role(self.role))
 
 
 def workspace_values(workspace: WorktreeIdentity) -> tuple[object, ...]:

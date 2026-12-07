@@ -7,9 +7,10 @@ from dataclasses import asdict
 from typing import TYPE_CHECKING
 
 from .supervisor import (
-    LaunchIntent, LaunchRegistry, OwnershipError, ProcessIdentity,
+    LaunchIntent, LaunchRegistry, OwnershipError, ProcessIdentity, RoleName,
     _verify_current_process_identity, workspace_values,
 )
+from .streams import RoleOutput, StreamStatus
 from .workspace import WorktreeIdentity
 
 if TYPE_CHECKING:
@@ -227,3 +228,50 @@ class LaunchGuard:
             "Production launch is disabled: isolated system service broker "
             "and durable scope recovery are not configured"
         )
+
+    def request_cancel(self, *, run_id: str, attempt_id: str,
+                       role: RoleName) -> None:
+        """Fail closed on cancellation until exact production scope control exists.
+
+        Streams route cancellation through this guard-owned interface so an
+        observer cannot signal a PID or process group directly. The guard first
+        verifies its exact registered attempt and role. No current production
+        containment action is qualified, so a matching request is rejected
+        without sending a signal; the caller must retain the checkpoint for
+        reconciliation.
+        """
+        _verify_current_process_identity(self.identity)
+        if run_id != self.intent.run_id:
+            raise OwnershipError("Cancellation run differs from guard ownership")
+        if attempt_id != self.intent.attempt:
+            raise OwnershipError("Cancellation attempt differs from guard ownership")
+        if role != self.intent.role:
+            raise OwnershipError("Cancellation role differs from guard ownership")
+        with self._lifecycle_lock:
+            _verify_current_process_identity(self.identity)
+            self._binding()
+            raise OwnershipError(
+                "Attempt cancellation is disabled: qualified production "
+                "containment control is unavailable"
+            )
+
+    def require_complete_output(self, output: RoleOutput) -> StreamStatus:
+        """Gate output evidence through this registered attempt owner.
+
+        The stream spool must match this guard's exact attempt and role, and
+        the guard must still own its registered workspace locks. Incomplete
+        output propagates ``IncompleteStreamEvidenceError`` so a caller cannot
+        use this ownership boundary to advance that attempt's result.
+        """
+        if not isinstance(output, RoleOutput):
+            raise TypeError("Output evidence must be a RoleOutput spool")
+        if (output.run_id != self.intent.run_id
+                or output.attempt_id != self.intent.attempt
+                or output.role != self.intent.role):
+            raise OwnershipError(
+                "Output evidence differs from guard attempt ownership"
+            )
+        with self._lifecycle_lock:
+            _verify_current_process_identity(self.identity)
+            self._binding()
+            return output.require_complete_output()
