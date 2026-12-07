@@ -348,6 +348,8 @@ class _Intent:
     """Durable journal record for a single scoped policy attempt."""
 
     attempt_id: str
+    controller_run_id: str | None
+    controller_attempt_id: str | None
     configuration_identity: str
     candidate_scope_id: str
     status: str
@@ -388,16 +390,30 @@ class ReviewerRuleManager:
         """Expose that IP-05C does not qualify or enable a production launch."""
         return False
 
-    def prepare(self, requirements: ReviewerPolicyRequirements,
-                backend: ReviewerPolicyBackend) -> "ReviewerRuleLease":
+    def prepare(
+        self,
+        requirements: ReviewerPolicyRequirements,
+        backend: ReviewerPolicyBackend,
+        *,
+        controller_run_id: str | None = None,
+        controller_attempt_id: str | None = None,
+    ) -> "ReviewerRuleLease":
         """Inspect policy, persist intent, and lock one config identity.
 
         The durable intent is written before returning a lease that can apply
-        rules. An unresolved prior intent prevents preparation. Unknown policy
-        layers, grants, trust, or sandbox prerequisites fail before mutation.
+        rules. Optional controller IDs bind the policy lease to one PEACH
+        run/attempt while the internal attempt token remains dedicated to rule
+        ownership. An unresolved prior intent prevents preparation. Unknown
+        policy layers, grants, trust, or sandbox prerequisites fail before
+        mutation.
         """
         if not isinstance(requirements, ReviewerPolicyRequirements):
             raise TypeError("reviewer policy requirements are required")
+        if (controller_run_id is None) != (controller_attempt_id is None):
+            raise ValueError("controller run and attempt IDs must be bound together")
+        if controller_run_id is not None:
+            _require_text(controller_run_id, "controller run ID", 512)
+            _require_text(controller_attempt_id, "controller attempt ID", 512)
         profile = get_role_profile("reviewer")
         _require_profile_match(requirements, profile)
         lock_fd = _acquire_configuration_lock(
@@ -418,6 +434,8 @@ class ReviewerRuleManager:
             now = _utc_now()
             intent = _Intent(
                 attempt_id=attempt_id,
+                controller_run_id=controller_run_id,
+                controller_attempt_id=controller_attempt_id,
                 configuration_identity=requirements.configuration_identity,
                 candidate_scope_id=requirements.candidate_scope_id,
                 status="prepared",
@@ -533,9 +551,29 @@ class ReviewerRuleLease:
         return self._intent.attempt_id
 
     @property
+    def controller_run_id(self) -> str | None:
+        """Return the controller run ID bound to this policy intent, if any."""
+        return self._intent.controller_run_id
+
+    @property
+    def controller_attempt_id(self) -> str | None:
+        """Return the controller attempt ID bound to this policy intent, if any."""
+        return self._intent.controller_attempt_id
+
+    @property
     def status(self) -> str:
         """Return the last durable lifecycle status for this lease."""
         return self._intent.status
+
+    @property
+    def requirements(self) -> ReviewerPolicyRequirements:
+        """Return the exact policy request bound to this locked lease.
+
+        Adapters use this immutable value to ensure their invocation request
+        matches the policy intent that was prepared and applied. It does not
+        authenticate the caller or enable production launch.
+        """
+        return self._intent.requirements
 
     def apply(self) -> PolicyObservation:
         """Apply only planned user rules and verify the resulting policy.
@@ -936,6 +974,8 @@ def _updated_intent(intent: _Intent, status: str,
     """Return a copy with a new durable transition timestamp and safe failure label."""
     return _Intent(
         attempt_id=intent.attempt_id,
+        controller_run_id=intent.controller_run_id,
+        controller_attempt_id=intent.controller_attempt_id,
         configuration_identity=intent.configuration_identity,
         candidate_scope_id=intent.candidate_scope_id,
         status=status,
@@ -1185,8 +1225,10 @@ def _requirements_dict(requirements: ReviewerPolicyRequirements) -> dict[str, ob
 
 def _intent_json(intent: _Intent) -> bytes:
     body = {
-        "schema_version": 1,
+        "schema_version": 2,
         "attempt_id": intent.attempt_id,
+        "controller_run_id": intent.controller_run_id,
+        "controller_attempt_id": intent.controller_attempt_id,
         "configuration_identity": intent.configuration_identity,
         "candidate_scope_id": intent.candidate_scope_id,
         "status": intent.status,
@@ -1301,18 +1343,33 @@ def _requirements_from(value: object) -> ReviewerPolicyRequirements:
 
 
 def _intent_from_dict(value: object) -> _Intent:
-    keys = {
+    legacy_keys = {
         "schema_version", "attempt_id", "configuration_identity", "candidate_scope_id",
         "status", "before", "requirements", "owned_rules", "created_at",
         "updated_at", "failure_code",
     }
-    data = _exact_keys(value, keys, "reviewer intent")
-    if type(data["schema_version"]) is not int or data["schema_version"] != 1:
+    controller_keys = legacy_keys | {"controller_run_id", "controller_attempt_id"}
+    if not isinstance(value, dict):
+        raise ValueError("reviewer intent schema mismatch")
+    schema_version = value.get("schema_version")
+    if type(schema_version) is not int:
+        raise ValueError("unsupported reviewer intent schema")
+    if schema_version == 1:
+        data = _exact_keys(value, legacy_keys, "reviewer intent")
+        controller_run_id = None
+        controller_attempt_id = None
+    elif schema_version == 2:
+        data = _exact_keys(value, controller_keys, "reviewer intent")
+        controller_run_id = data["controller_run_id"]
+        controller_attempt_id = data["controller_attempt_id"]
+    else:
         raise ValueError("unsupported reviewer intent schema")
     if not isinstance(data["owned_rules"], list):
         raise ValueError("owned rules must be a list")
     intent = _Intent(
         attempt_id=data["attempt_id"],
+        controller_run_id=controller_run_id,
+        controller_attempt_id=controller_attempt_id,
         configuration_identity=data["configuration_identity"],
         candidate_scope_id=data["candidate_scope_id"],
         status=data["status"],
@@ -1333,10 +1390,15 @@ def _intent_from_dict(value: object) -> _Intent:
             or intent.candidate_scope_id != intent.requirements.candidate_scope_id
             or intent.before.configuration_identity != intent.configuration_identity
             or intent.before.candidate_scope_id != intent.candidate_scope_id
+            or (intent.controller_run_id is None)
+            != (intent.controller_attempt_id is None)
             or not isinstance(intent.created_at, str)
             or not isinstance(intent.updated_at, str)
             or (intent.failure_code is not None and not isinstance(intent.failure_code, str))):
         raise ValueError("reviewer intent identity or status is invalid")
+    if intent.controller_run_id is not None:
+        _require_text(intent.controller_run_id, "controller run ID", 512)
+        _require_text(intent.controller_attempt_id, "controller attempt ID", 512)
     if any(rule.owner_attempt != intent.attempt_id or rule.effect != "deny"
            for rule in intent.owned_rules):
         raise ValueError("reviewer intent ownership binding is invalid")
