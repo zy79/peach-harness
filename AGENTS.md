@@ -6,6 +6,7 @@
 - Keep changes focused and reuse existing project patterns. Prefer the standard library over adding dependencies when it fits.
 - Include the creation date in the filename of each new documentation file, using the `YYYYMMDD` format (for example, `xxx_20261203.md`).
 - Add or update tests when changing behavior. Follow the project's existing test framework and run the relevant checks available in the repository.
+- After each implementation or fix, the implementing agent must review its own changes against the task, acceptance criteria, risks, and relevant tests. Fix any actionable issues and repeat self-review until no further issues are found before handing the candidate to an independent review agent. If an issue cannot be resolved, report the blocker rather than presenting the candidate as ready for review. Self-review does not replace independent review or its acceptance criteria.
 - Handle errors explicitly. Avoid silently swallowing exceptions or using broad exception handlers without a clear reason.
 - Maintain `CHANGELOG.md` with dated, per-file entries for project changes, including changes to the changelog itself.
 

@@ -2,6 +2,20 @@
 
 ## 2026-12-07
 
+- `peach/reviewer_policy.py` — Add the IP-05C reviewer rule lifecycle contract with per-configuration locking, durable before-state intents, effective policy/grant/trust/sandbox and control-boundary checks, exact owned-rule cleanup, and fail-closed recovery. No Copilot backend, live launch, or product qualification is provided.
+- `tests/test_reviewer_rules.py` — Add local fixtures for lifecycle ordering, identity-scoped locking, policy and grant uncertainty, saved trust, concurrent edits, interrupted apply/cleanup, ownership, quiescence, and unrelated-rule preservation. Fixture results do not establish production authority, isolation, quiescence, or qualification.
+- `CHANGELOG.md` — Record the IP-05C reviewer policy lifecycle implementation and its fixture-only evidence boundary.
+- `peach/reviewer_policy.py` — Reject stale effective rules after cleanup, unjournaled attempt-owned entries, and non-finite lock timeouts; verify effective identity and fingerprint restoration.
+- `tests/test_reviewer_rules.py` — Cover stale effective state, policy identity/fingerprint drift, unjournaled owner tokens, and invalid timeout values.
+- `CHANGELOG.md` — Record IP-05C self-review repairs and their regression coverage.
+- `docs/PROJECT_REQUIREMENTS.md` — Record the owner-authorized coder self-review and repair gate after implementation and fixes, before independent review.
+- `docs/REQUIREMENTS_CHANGE_LOG.md` — Record RC-17 and distinguish the amendment from the historical A-03 baseline and prior review.
+- `docs/SYSTEM_DESIGN_20261203.md` — Specify the self-review transition, handback, candidate binding, interruption and independent-review boundaries.
+- `docs/IMPLEMENTATION_PLAN_20261203.md` — Assign implementation and regression coverage to IP-06C–E and retain the original baseline review scope.
+- `docs/PROJECT_CONTEXT.md` — Record the owner decision, pending implementation and review, and the need to reconcile older status notes.
+- `CHANGELOG.md` — Record the self-review product requirement, design and implementation-plan amendment.
+- `AGENTS.md` — Require the implementing agent to repeat self-review and fix actionable issues after implementation or repair before handing the candidate to an independent reviewer; report unresolved blockers.
+- `CHANGELOG.md` — Record the implementing-agent self-review workflow instruction.
 - `peach/sessions.py` — Added full UUID validation and immutable session scope/evidence, phase authorization, content-addressed handover packets, source-session binding, and exact receiver acknowledgment contracts. These interfaces validate supplied records but do not authenticate their issuing authority or establish product qualification.
 - `peach/adapters/codex.py` — Added non-launching fresh and exact-resume operation requests, fail-closed runtime/profile/policy/phase checks, read-only handover binding to verified source and recipient scopes, evidence-reference retention, and Codex native session-start/terminal correlation. Resume misses cannot create a replacement session. Operations remain non-launchable and unevaluated; provider behavior and isolation are not qualified.
 - `tests/test_codex_adapter.py` — Added 18 synthetic fixture tests for fresh and exact-resume sessions, missing/wrong/truncated IDs, account/store/host/workspace/profile/checkpoint/revision/policy drift, mandatory attestation and requested/effective values, creation-on-miss, phase overrides, read-only source/recipient-scoped handover, and terminal provenance. Fixture results do not establish V-01, V-08, or product qualification.

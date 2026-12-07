@@ -5,6 +5,11 @@ Draft for independent plan review and owner confirmation · 2026-12-03
 
 ## Baseline and execution authority
 
+The baseline identities and review verdicts below describe the original
+reviewed snapshots. The 2026-12-07 owner-authorized self-review amendment in
+the current requirements, design and IP-06C is a subsequent change; it has
+not been independently reviewed or implemented by those prior verdicts.
+
 | Input | Verified baseline |
 | --- | --- |
 | A-03 [Project Requirements](PROJECT_REQUIREMENTS.md) §§1–19 and scope | Worktree, HEAD and baseline commit `3aa40f4` resolve to Git blob `372d07cdc8fa803d20b8b36db569e32639934f9c`. |
@@ -355,7 +360,7 @@ step ID at a time, with milestone IDs available for progress and reporting.
 | --- | --- | --- | --- | --- |
 | IP-06A | IP-05E | `peach/review.py` | `test_review_protocol.py`. Bind the validated independent review envelope to the exact evaluation, retain findings and related history, and reject stale or invalid verdicts. | R §§6, 8, 16–17. D §§4–5. V-04. |
 | IP-06B | IP-06A | `peach/decisions.py` and the acceptance transaction | `test_step_acceptance.py`. Exercise zero-finding PASS, finding dismissal with fresh review, owner-only non-PASS, rejection and stale approvals. Both paths enforce current cumulative receipts and mandatory criteria. | R §§8–9, 17. D §§5, 9. V-04/V-09/V-15. |
-| IP-06C | IP-06B | Ordinary execution and handover transitions in `peach/runner.py` | `test_runner_stages.py`. Drive one bounded synthetic implement/test/review/fix sequence through step acceptance and verified-session handover, with single-attempt ownership. | R §§6–8, 16–17. D §§4–5, 7–8. V-04/V-08. |
+| IP-06C | IP-06B | Ordinary execution and handover transitions in `peach/runner.py` | `test_runner_stages.py`. Drive one bounded synthetic implement/self-review/test/independent-review/fix sequence through step acceptance and verified-session handover, with single-attempt ownership. Verify the self-review gate after each implementation and fix, repair and repeat, candidate binding, and blocked, missing, stale or incomplete handbacks. | R §§6–8, 16–17. D §§4–5, 7–8. V-04/V-08. |
 | IP-06D | IP-06C | Operator-controlled interruption paths in `peach/runner.py` | `test_runner_recovery.py`. Persist pause and reconciliation checkpoints, preserve findings and retained work, and resume after authorized retry, switch or owner-confirmed replacement. | R §§7, 9–11, 16. D §§7–9. V-07/V-08/V-15. |
 | IP-06E | IP-06D | `peach/report.py` and final stage integration | `test_workflow.py`. Exercise an ordered closed loop, whole-plan cumulative rerun, each original item disposition, and report-seal failure before final acceptance. | R §§6, 11, 17. D §§4–5, 11. V-04/V-09. |
 
@@ -367,6 +372,7 @@ step ID at a time, with milestone IDs available for progress and reporting.
   final validation and reports.
 - **Required tests** — `test_workflow.py` covers ordered step selection,
   fresh coder/reviewer sessions, same-session repair and handover,
+  coder self-review and repeated repairs before independent review,
   seeded major/minor findings, independent dismissal and fresh review,
   invalid/stale verdict, stale or missing tests, owner exception versus
   mandatory criteria and approvals, owner rejection, bounded escalation,
@@ -378,6 +384,13 @@ step ID at a time, with milestone IDs available for progress and reporting.
   partial changes and findings and requires a qualified, authorized
   destination. Native quota errors surface with the checkpoint. The owner
   configures the initial supervised approval and loop policy.
+- **Self-review amendment** — IP-06C must enforce the 2026-12-07 §6
+  requirement and design §4 gate, including after repairs prompted by tests,
+  independent review or owner rejection. A coder handback alone is not a
+  test receipt or independent review. Preserve the existing independent
+  dispute-review route when no code repair is made. Exercise interruption,
+  no-progress escalation and restart at the gate in IP-06D and the integrated
+  workflow in IP-06E. This amendment does not authorize starting IP-06 early.
 - **Trace** — Requirements §§5–11, 16–18, RC-03–10/12/15. Design §§3–9, 11,
   15. Validation V-03, V-04, V-07–09, V-15 and V-11 prerequisites.
 

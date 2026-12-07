@@ -1,9 +1,17 @@
 # PEACH Project Context
 
-Last updated 2026-12-06 (Australia/Melbourne)
+Last updated 2026-12-07 (Australia/Melbourne)
 
 This document is a navigation and session-handover aid. It does not replace
 the approved requirements, owner decisions, validation evidence, or reviews.
+
+On 2026-12-07 the owner added coder self-review before independent review
+after each implementation or fix. RC-17, design §4 and IP-06C–E record the
+amendment and its planned checks. It is not yet implemented or independently
+reviewed; earlier baseline review verdicts do not cover it. Review the
+amendment before treating it as independently qualified. The implementation
+status notes below are historical and need reconciliation with the current
+repository and review evidence before selecting the next execution step.
 
 ## Project
 

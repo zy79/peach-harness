@@ -124,6 +124,10 @@ checkpoint resumes from the next eligible stage.
 
 ## 4. Workflow and transition guards
 
+The 2026-12-07 owner-authorized self-review amendment below changes this
+design after the independently reviewed baseline; that earlier review does
+not establish review or implementation of the amendment.
+
 Track the workflow lifecycle independently from the current stage and
 individual attempt outcomes. A lifecycle can be preparing, active, waiting
 for the owner, paused, blocked pending reconciliation, stopped or completed.
@@ -135,7 +139,8 @@ Acceptance is a separate durable decision.
 flowchart TD
     Confirm["Confirm plan and run scope"] --> Select["Select earliest eligible step"]
     Select --> Implement["Implement in a fresh coder session"]
-    Implement --> Seal["Seal candidate"]
+    Implement --> SelfReview["Coder self-reviews and repairs until clear"]
+    SelfReview -->|Clear handback| Seal["Seal candidate"]
     Seal --> Tests["Run cumulative checks"]
     Tests -->|Checks pass| Review["Independent review"]
     Tests -->|Checks fail| Fix["Fix in the step coder session"]
@@ -145,7 +150,7 @@ flowchart TD
     Findings -->|Owner exception requested| Gates
     Review -->|Valid zero findings| Gates["Evidence and applicable human gates"]
     Gates -->|Rejection and feedback| Fix
-    Fix --> Seal
+    Fix --> SelfReview
     Gates -->|All applicable gates satisfied| Accept["Record step acceptance"]
     Accept -->|More steps| Handover["Generate next prompt and handover"]
     Handover --> Select
@@ -162,11 +167,20 @@ holds a concrete continuation checkpoint while paused.
 | --- | --- |
 | Prepare and select | Owner-confirmed mapping, eligible workspace, policies and profiles. Select the earliest unresolved step in the confirmed order after its dependencies and pre-stage gates. Unsatisfied dependencies or gates block advancement. |
 | Implement or fix | Start a fresh coder for a new step or resume the step coder for a fix. Require a valid handback, workspace reconciliation, task dispositions and the coder's proposed review prompt. A failed turn with possible writes goes to reconciliation. |
+| Coder self-review | After every implementation or fix, instruct the same step coder to inspect the changes against the task, acceptance criteria, risks and relevant tests, repair actionable issues and repeat until it reports no further issues. Retain the handback and its self-review and repair evidence with the attempt and candidate; missing, incomplete, contradictory or blocked handback cannot advance to independent review. Stop or escalate if the coder cannot resolve an issue or the configured progress or time boundary is reached. Reconcile uncertain writes under §8. |
 | Seal and test | Verify quiescence, scope, manifest and the authorized cumulative check set. Run the checks on the sealed candidate. A deterministic test failure enters bounded repair or escalation. A runner/protocol failure or uncertain result enters the error checkpoint. |
 | Review and disposition | Give a qualified independent reviewer the actual candidate and authoritative request. Valid FAIL routes to repair, independent dispute review or owner escalation. Invalid or incomplete review enters the error checkpoint. |
 | Acceptance | Recheck candidate, plan, evidence, criteria and approvals together. Persist one ordinary or human acceptance decision for the evaluation in a transaction. A rejection routes feedback to the coder and requires fresh review. |
 | Post-step handover | With more steps pending, generate the next implementation prompt and context in the accepted step's coder session under §7. A missing handover stops advancement with the acceptance record intact. Optional publication is a separate action under §13. |
 | Final validation | Verify source-item closure and all applicable review judgments or explicit owner review exceptions, criteria, approvals and finding dispositions. Re-run the cumulative set and any additional plan final checks on the final candidate regardless of the last step result. Produce the final report and record plan completion only after the checks, applicable final approvals and report seal succeed. |
+
+The self-review handback is the coder's report, not independent proof that
+no defects remain. Bind it to the reconciled candidate; edits after handback
+require a new self-review before that candidate can advance. Self-review does
+not consume an independent review round, replace cumulative checks, or relax
+independent review, finding disposition or acceptance gates. The existing
+direct independent re-review of a finding dispute remains available when no
+implementation or fix has occurred.
 
 Final validation may reveal a regression or unmet obligation. Store its
 failure and affected scope, keep historical acceptances, and request a
