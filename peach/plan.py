@@ -13,9 +13,14 @@ may carry its execution revision forward without a new owner confirmation.
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
+import os
 import re
+import stat
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from difflib import SequenceMatcher
@@ -166,6 +171,10 @@ class DependencyCycleError(PlanConfirmationError):
 
 class StalePlanSourceError(PlanConfirmationError):
     """A mapping proposal no longer describes the exact source being approved."""
+
+
+class PlanSourceChangedError(PlanConfirmationError):
+    """The pinned plan source changed during a decision transaction."""
 
 
 @dataclass(frozen=True)
@@ -1098,6 +1107,100 @@ def load_confirmed_plan(
         current_source = Path(confirmed.source_path).read_bytes()
         return _carry_forward_presentation(confirmed, current_source, artifacts)
     raise PlanReconciliationRequired(preview)
+
+
+def load_confirmed_plan_record(
+    artifacts: ArtifactStore, artifact_digest: str
+) -> ConfirmedPlan:
+    """Load one immutable plan record without reconciling its source path.
+
+    Use this only to revalidate historical evidence bound to ``artifact_digest``.
+    Live execution must use :func:`load_confirmed_plan` so current source drift
+    is detected and safe presentation-only updates are carried forward.
+    """
+
+    return _load_confirmed_plan_record(artifacts, artifact_digest)
+
+
+@contextmanager
+def lock_confirmed_plan_source(
+    confirmed: ConfirmedPlan,
+) -> Iterator[Callable[[], None]]:
+    """Lock and repeatedly verify the exact authoritative plan source.
+
+    The shared file lock coordinates with any cooperating plan writer. Each
+    call to the yielded verifier also checks the pinned path, inode, stable
+    metadata and exact confirmed source bytes, catching uncoordinated edits at
+    the transaction's final validation boundary.
+
+    Args:
+        confirmed: The current immutable plan snapshot being accepted.
+
+    Yields:
+        A no-argument verifier for rechecking the pinned source before commit.
+
+    Raises:
+        PlanSourceChangedError: If the path, file identity or source bytes drift.
+    """
+    path = Path(confirmed.source_path)
+    if _pinned_path_resolution_preview(confirmed) is not None:
+        raise PlanSourceChangedError("Confirmed plan source path changed")
+    try:
+        descriptor = os.open(
+            path,
+            os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC,
+        )
+    except OSError as error:
+        raise PlanSourceChangedError(
+            "Confirmed plan source cannot be opened for a decision"
+        ) from error
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_SH)
+
+        def recheck() -> None:
+            """Require the pinned file to retain its exact confirmed bytes."""
+            if _pinned_path_resolution_preview(confirmed) is not None:
+                raise PlanSourceChangedError("Confirmed plan source path changed")
+            try:
+                before = os.fstat(descriptor)
+                path_stat = path.lstat()
+                if not stat.S_ISREG(before.st_mode):
+                    raise PlanSourceChangedError(
+                        "Confirmed plan source is no longer a regular file"
+                    )
+                content = os.pread(descriptor, before.st_size + 1, 0)
+                after = os.fstat(descriptor)
+                current_path = path.lstat()
+            except OSError as error:
+                raise PlanSourceChangedError(
+                    "Confirmed plan source cannot be rechecked"
+                ) from error
+
+            def identity(value: os.stat_result) -> tuple[int, ...]:
+                return (
+                    value.st_dev,
+                    value.st_ino,
+                    value.st_size,
+                    value.st_mtime_ns,
+                    value.st_ctime_ns,
+                )
+
+            if (
+                identity(before) != identity(after)
+                or (before.st_dev, before.st_ino)
+                != (path_stat.st_dev, path_stat.st_ino)
+                or (before.st_dev, before.st_ino)
+                != (current_path.st_dev, current_path.st_ino)
+                or content != _encode_source(confirmed.source)
+            ):
+                raise PlanSourceChangedError(
+                    "Confirmed plan source changed during a decision"
+                )
+
+        recheck()
+        yield recheck
+    finally:
+        os.close(descriptor)
 
 
 def preview_plan_drift(

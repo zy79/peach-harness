@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from peach import artifacts as artifacts_module
+from peach import decisions as decisions_module
 from peach.artifacts import (
     ArtifactIntegrityError,
     ArtifactStore,
@@ -51,7 +52,7 @@ class RawLogExpiryTests(unittest.TestCase):
             expected_version=0,
             stage="ready",
             command_id=f"start-{run_id}",
-            actor="owner",
+            actor="runner",
             event_type="run_started",
         )
 
@@ -81,11 +82,16 @@ class RawLogExpiryTests(unittest.TestCase):
             "run-1", ended=False, resumable=True, stage="ready"
         )
         kwargs = dict(
-            run_id="run-1", expected_version=1, stage="paused",
-            command_id="direct-pause", actor="owner", event_type="paused",
+            run_id="run-1",
+            expected_version=1,
+            stage="paused",
+            command_id="direct-pause",
+            actor="owner",
+            event_type="paused",
         )
         with patch.object(
-            self.store.artifacts, "_write_registry",
+            self.store.artifacts,
+            "_write_registry",
             side_effect=OSError("mirror write failed"),
         ):
             with self.assertRaisesRegex(OSError, "mirror write failed"):
@@ -128,9 +134,8 @@ class RawLogExpiryTests(unittest.TestCase):
 
         def fail_selected(descriptor, mode="r", *args, **kwargs):
             target = os.readlink(f"/proc/self/fd/{descriptor}")
-            if (
-                (mode == "wb" and ".raw-copy-" in target)
-                or (mode == "rb" and target == str(destination))
+            if (mode == "wb" and ".raw-copy-" in target) or (
+                mode == "rb" and target == str(destination)
             ):
                 failed.append(descriptor)
                 raise OSError("injected fdopen failure")
@@ -153,11 +158,13 @@ class RawLogExpiryTests(unittest.TestCase):
         data = b"interrupted pending raw"
         digest = hashlib.sha256(data).hexdigest()
         with patch.object(
-            artifacts_module, "utc_now",
+            artifacts_module,
+            "utc_now",
             return_value=datetime.now(UTC) - timedelta(days=32),
         ):
             with patch.object(
-                self.store.artifacts, "_publish_digest_bytes",
+                self.store.artifacts,
+                "_publish_digest_bytes",
                 side_effect=OSError("interrupted"),
             ):
                 with self.assertRaises(OSError):
@@ -165,9 +172,7 @@ class RawLogExpiryTests(unittest.TestCase):
         staging = self.artifact_directory / f".writing-{digest}-interrupted"
         staging.write_bytes(data[:5])
         staging.chmod(0o600)
-        self.store.end_run(
-            "run-1", ended_at=datetime.now(UTC) - timedelta(days=31)
-        )
+        self.store.end_run("run-1", ended_at=datetime.now(UTC) - timedelta(days=31))
         self.assertEqual(self.store.cleanup_expired_raw_logs(), (digest,))
         self.assertFalse(staging.exists())
         self.assertEqual(self.store.cleanup_expired_raw_logs(), ())
@@ -192,15 +197,14 @@ class RawLogExpiryTests(unittest.TestCase):
             original(registry)
 
         with patch.object(
-            artifacts_module, "utc_now",
+            artifacts_module,
+            "utc_now",
             return_value=datetime.now(UTC) - timedelta(days=32),
         ):
             with patch.object(self.store.artifacts, "_write_registry", fail_final):
                 with self.assertRaises(OSError):
                     self.store.publish_raw(data, "run-1")
-        self.store.end_run(
-            "run-1", ended_at=datetime.now(UTC) - timedelta(days=31)
-        )
+        self.store.end_run("run-1", ended_at=datetime.now(UTC) - timedelta(days=31))
         self.assertEqual(self.store.cleanup_expired_raw_logs(), (digest,))
         self.assertEqual(self.store.cleanup_expired_raw_logs(), ())
         self.assertFalse((self.artifact_directory / digest).exists())
@@ -215,9 +219,7 @@ class RawLogExpiryTests(unittest.TestCase):
     def test_publication_after_run_end_blocks_reads_and_cleanup(self) -> None:
         self._start_run()
         digest = self._publish_raw()
-        self.store.end_run(
-            "run-1", ended_at=datetime.now(UTC) - timedelta(days=1)
-        )
+        self.store.end_run("run-1", ended_at=datetime.now(UTC) - timedelta(days=1))
         published = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
         with closing(sqlite3.connect(self.database)) as database, database:
             database.execute(
@@ -240,9 +242,7 @@ class RawLogExpiryTests(unittest.TestCase):
         staging = self.artifact_directory / f".writing-{digest}-interrupted"
         staging.write_bytes(b"partial private raw")
         staging.chmod(0o600)
-        self.store.end_run(
-            "run-1", ended_at=datetime.now(UTC) - timedelta(days=31)
-        )
+        self.store.end_run("run-1", ended_at=datetime.now(UTC) - timedelta(days=31))
         self.assertEqual(self.store.cleanup_expired_raw_logs(), (digest,))
         self.assertFalse(staging.exists())
         self.assertFalse((self.artifact_directory / digest).exists())
@@ -257,9 +257,7 @@ class RawLogExpiryTests(unittest.TestCase):
         staging = copy_path.parent / f".raw-copy-{copy_id}-interrupted"
         staging.write_bytes(b"partial copy")
         staging.chmod(0o600)
-        self.store.end_run(
-            "run-1", ended_at=datetime.now(UTC) - timedelta(days=31)
-        )
+        self.store.end_run("run-1", ended_at=datetime.now(UTC) - timedelta(days=31))
         self.assertEqual(self.store.cleanup_expired_raw_logs(), (digest,))
         self.assertFalse(staging.exists())
         self.assertFalse(copy_path.exists())
@@ -270,9 +268,7 @@ class RawLogExpiryTests(unittest.TestCase):
         copy_path = self.store.copy_raw(digest, run_id="run-1")
         registry_path = self.artifact_directory / ".raw-log-registry.json"
         copy_id = next(iter(json.loads(registry_path.read_text())["copies"]))
-        self.store.end_run(
-            "run-1", ended_at=datetime.now(UTC) - timedelta(days=31)
-        )
+        self.store.end_run("run-1", ended_at=datetime.now(UTC) - timedelta(days=31))
         self.assertEqual(self.store.cleanup_expired_raw_logs(), (digest,))
         events = self.store.audit_events("run-1")
         raw_stage = self.artifact_directory / f".writing-{digest}-old"
@@ -289,9 +285,7 @@ class RawLogExpiryTests(unittest.TestCase):
         self._start_run()
         digest = self._publish_raw()
         copy_path = self.store.copy_raw(digest, run_id="run-1")
-        self.store.end_run(
-            "run-1", ended_at=datetime.now(UTC) - timedelta(days=31)
-        )
+        self.store.end_run("run-1", ended_at=datetime.now(UTC) - timedelta(days=31))
         self.assertEqual(self.store.cleanup_expired_raw_logs(), (digest,))
         copy_path.parent.rmdir()
         self.assertEqual(self.store.cleanup_expired_raw_logs(), ())
@@ -300,9 +294,7 @@ class RawLogExpiryTests(unittest.TestCase):
         self._start_run()
         digest = self._publish_raw()
         copy_path = self.store.copy_raw(digest, run_id="run-1")
-        self.store.end_run(
-            "run-1", ended_at=datetime.now(UTC) - timedelta(days=31)
-        )
+        self.store.end_run("run-1", ended_at=datetime.now(UTC) - timedelta(days=31))
         self.assertEqual(self.store.cleanup_expired_raw_logs(), (digest,))
         copy_path.write_bytes(b"private raw log")
         copy_path.chmod(0o600)
@@ -316,9 +308,7 @@ class RawLogExpiryTests(unittest.TestCase):
         staging = copy_path.parent / (".raw-copy-" + "a" * 32)
         staging.write_bytes(b"legacy partial copy")
         staging.chmod(0o600)
-        self.store.end_run(
-            "run-1", ended_at=datetime.now(UTC) - timedelta(days=31)
-        )
+        self.store.end_run("run-1", ended_at=datetime.now(UTC) - timedelta(days=31))
         self.assertEqual(self.store.cleanup_expired_raw_logs(), (digest,))
         self.assertFalse(staging.exists())
         self.assertFalse(copy_path.exists())
@@ -334,9 +324,7 @@ class RawLogExpiryTests(unittest.TestCase):
         staging = copy_path.parent / (".raw-copy-" + "a" * 32)
         staging.write_bytes(b"ambiguous partial copy")
         staging.chmod(0o600)
-        self.store.end_run(
-            "run-1", ended_at=datetime.now(UTC) - timedelta(days=31)
-        )
+        self.store.end_run("run-1", ended_at=datetime.now(UTC) - timedelta(days=31))
         with self.assertRaises(RawLogCleanupError):
             self.store.cleanup_expired_raw_logs()
         self.assertTrue(staging.exists())
@@ -353,9 +341,14 @@ class RawLogExpiryTests(unittest.TestCase):
         registry_path = self.directory / "pending-standalone" / ".raw-log-registry.json"
         registry = json.loads(registry_path.read_text())
         pending = {
-            "digest": digest, "run_id": "run-1", "attempt_id": None,
-            "role": None, "stream": None, "expired": False,
-            "removed_at": None, "publication_pending": True,
+            "digest": digest,
+            "run_id": "run-1",
+            "attempt_id": None,
+            "role": None,
+            "stream": None,
+            "expired": False,
+            "removed_at": None,
+            "publication_pending": True,
         }
         for published in (None, (datetime.now(UTC) + timedelta(days=1)).isoformat()):
             with self.subTest(published=published):
@@ -374,12 +367,22 @@ class RawLogExpiryTests(unittest.TestCase):
         self.store.end_run("run-1", ended_at=datetime.now(UTC) - timedelta(days=31))
         timestamp = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
         with closing(sqlite3.connect(self.database)) as database, database:
-            database.execute("UPDATE raw_artifacts SET expired=1 WHERE digest=?", (digest,))
-            database.execute("UPDATE raw_copies SET status='pending_cleanup' WHERE digest=?", (digest,))
-            database.execute("INSERT INTO raw_cleanup (digest,run_id,status,timestamp) VALUES (?,?,'pending',?)", (digest, "run-1", timestamp))
+            database.execute(
+                "UPDATE raw_artifacts SET expired=1 WHERE digest=?", (digest,)
+            )
+            database.execute(
+                "UPDATE raw_copies SET status='pending_cleanup' WHERE digest=?",
+                (digest,),
+            )
+            database.execute(
+                "INSERT INTO raw_cleanup (digest,run_id,status,timestamp) VALUES (?,?,'pending',?)",
+                (digest, "run-1", timestamp),
+            )
         registry_path = self.artifact_directory / ".raw-log-registry.json"
         registry = json.loads(registry_path.read_text())
-        registry["records"][digest].update(expired=True, expired_at=timestamp, removed_at=timestamp)
+        registry["records"][digest].update(
+            expired=True, expired_at=timestamp, removed_at=timestamp
+        )
         registry_path.write_text(json.dumps(registry))
         with self.assertRaises(RawEvidenceMismatchError):
             self.store.cleanup_expired_raw_logs()
@@ -390,9 +393,7 @@ class RawLogExpiryTests(unittest.TestCase):
         self._start_run()
         digest = self._publish_raw()
         copy_path = self.store.copy_raw(digest, run_id="run-1")
-        self.store.end_run(
-            "run-1", ended_at=datetime.now(UTC) - timedelta(days=31)
-        )
+        self.store.end_run("run-1", ended_at=datetime.now(UTC) - timedelta(days=31))
         newer = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
         older = (datetime.now(UTC) - timedelta(minutes=2)).isoformat()
         with closing(sqlite3.connect(self.database)) as database, database:
@@ -405,7 +406,8 @@ class RawLogExpiryTests(unittest.TestCase):
             )
             database.execute(
                 "INSERT INTO raw_cleanup (digest,run_id,status,timestamp) "
-                "VALUES (?,?,'pending',?)", (digest, "run-1", newer),
+                "VALUES (?,?,'pending',?)",
+                (digest, "run-1", newer),
             )
         path = self.artifact_directory / ".raw-log-registry.json"
         registry = json.loads(path.read_text())
@@ -413,7 +415,9 @@ class RawLogExpiryTests(unittest.TestCase):
         path.write_text(json.dumps(registry))
         with self.assertRaises(RawEvidenceMismatchError):
             self.store.cleanup_expired_raw_logs()
-        self.assertEqual(json.loads(path.read_text())["records"][digest]["expired_at"], older)
+        self.assertEqual(
+            json.loads(path.read_text())["records"][digest]["expired_at"], older
+        )
         self.assertTrue(copy_path.exists())
         self.assertTrue((self.artifact_directory / digest).exists())
 
@@ -434,7 +438,8 @@ class RawLogExpiryTests(unittest.TestCase):
             )
             database.execute(
                 "INSERT INTO raw_cleanup (digest,run_id,status,timestamp) "
-                "VALUES (?,?,'pending',?)", (digest, "run-1", premature),
+                "VALUES (?,?,'pending',?)",
+                (digest, "run-1", premature),
             )
         path = self.artifact_directory / ".raw-log-registry.json"
         registry = json.loads(path.read_text())
@@ -449,9 +454,7 @@ class RawLogExpiryTests(unittest.TestCase):
         self._start_run()
         digest = self._publish_raw()
         self.store.copy_raw(digest, run_id="run-1")
-        self.store.end_run(
-            "run-1", ended_at=datetime.now(UTC) - timedelta(days=31)
-        )
+        self.store.end_run("run-1", ended_at=datetime.now(UTC) - timedelta(days=31))
         self.assertEqual(self.store.cleanup_expired_raw_logs(), (digest,))
         path = self.artifact_directory / ".raw-log-registry.json"
         registry = json.loads(path.read_text())
@@ -551,9 +554,7 @@ class RawLogExpiryTests(unittest.TestCase):
         ended_at = datetime.now(UTC) - timedelta(days=30)
         cleanup_now = ended_at + timedelta(days=30)
         self._start_run()
-        digest = self._publish_raw(
-            published_at=ended_at - timedelta(days=1)
-        )
+        digest = self._publish_raw(published_at=ended_at - timedelta(days=1))
         event = self.store.transition(
             "run-1",
             expected_version=1,
@@ -566,7 +567,8 @@ class RawLogExpiryTests(unittest.TestCase):
         )
         copy_path = self.artifact_directory / "expired-copy.raw"
         with patch.object(
-            artifacts_module, "utc_now",
+            artifacts_module,
+            "utc_now",
             return_value=ended_at - timedelta(hours=1),
         ):
             self.store.copy_raw(
@@ -752,8 +754,7 @@ class RawLogExpiryTests(unittest.TestCase):
         )
         with closing(sqlite3.connect(self.database)) as database:
             row = database.execute(
-                "SELECT attempt_id, role, stream FROM raw_artifacts "
-                "WHERE digest = ?",
+                "SELECT attempt_id, role, stream FROM raw_artifacts WHERE digest = ?",
                 (digest,),
             ).fetchone()
         self.assertEqual(tuple(row), ("attempt-retry", "coder", "stdout"))
@@ -797,15 +798,14 @@ class RawLogExpiryTests(unittest.TestCase):
 
         def interrupt_after_link() -> None:
             published = self.artifact_directory / digest
-            staged_links = tuple(
-                self.artifact_directory.glob(f".writing-{digest}-*")
-            )
+            staged_links = tuple(self.artifact_directory.glob(f".writing-{digest}-*"))
             if published.exists() and staged_links:
                 raise OSError("injected interruption after os.link")
             original_sync()
 
         with patch.object(
-            artifacts_module, "utc_now",
+            artifacts_module,
+            "utc_now",
             return_value=datetime.now(UTC) - timedelta(days=32),
         ):
             with patch.object(
@@ -891,9 +891,7 @@ class RawLogExpiryTests(unittest.TestCase):
             self.store.artifacts._write_registry = original_write
 
         registry_path = self.artifact_directory / ".raw-log-registry.json"
-        original_registry = json.loads(
-            registry_path.read_text(encoding="utf-8")
-        )
+        original_registry = json.loads(registry_path.read_text(encoding="utf-8"))
         mutations = (
             {"published_at": "2026-12-01T00:00:00+00:00"},
             {"expired": True},
@@ -1088,6 +1086,65 @@ class RawLogExpiryTests(unittest.TestCase):
             b"private raw log",
         )
 
+    def test_resumable_idempotency_requires_an_exact_retry(self) -> None:
+        """Pause retries must match the version, actor, command, and evidence."""
+
+        self._start_run()
+        paused = self.store.mark_run_resumable(
+            "run-1",
+            expected_version=1,
+            stage="paused",
+            command_id="pause-exact-retry",
+            actor="runner",
+        )
+
+        self.assertEqual(
+            self.store.mark_run_resumable(
+                "run-1",
+                expected_version=1,
+                stage="paused",
+                command_id="pause-exact-retry",
+                actor="runner",
+            ),
+            paused,
+        )
+        with self.assertRaises(StateConflictError):
+            self.store.mark_run_resumable(
+                "run-1",
+                expected_version=999,
+                stage="paused",
+                command_id="pause-exact-retry",
+                actor="runner",
+            )
+        with self.assertRaises(RunLifecycleConflictError):
+            self.store.mark_run_resumable(
+                "run-1",
+                expected_version=1,
+                stage="paused",
+                command_id="pause-exact-retry",
+                actor="runner:attacker",
+            )
+        with self.assertRaises(StateConflictError):
+            self.store.mark_run_resumable(
+                "run-1",
+                expected_version=1,
+                stage="paused",
+                command_id="different-pause-command",
+                actor="runner",
+            )
+        with self.assertRaises(StateConflictError):
+            self.store.mark_run_resumable(
+                "run-1",
+                expected_version=1,
+                stage="paused",
+                command_id="pause-exact-retry",
+                actor="runner",
+                evidence=("0" * 64,),
+            )
+
+        self.assertEqual(self.store.get_state("run-1").version, paused.version)
+        self.assertEqual(self.store.audit_events("run-1")[-1], paused)
+
     def test_standalone_artifact_store_rejects_unknown_run(self) -> None:
         standalone = ArtifactStore(self.directory / "standalone-artifacts")
         data = b"unknown standalone run"
@@ -1096,9 +1153,7 @@ class RawLogExpiryTests(unittest.TestCase):
         with self.assertRaises(RawEvidenceMismatchError):
             standalone.publish_raw(data, "missing-run")
 
-        self.assertFalse(
-            (self.directory / "standalone-artifacts" / digest).exists()
-        )
+        self.assertFalse((self.directory / "standalone-artifacts" / digest).exists())
 
     def test_missing_and_malformed_end_times_block_cleanup_and_reads(
         self,
@@ -1221,8 +1276,7 @@ class RawLogExpiryTests(unittest.TestCase):
         future = (datetime.now(UTC) + timedelta(days=365)).isoformat()
         with closing(sqlite3.connect(self.database)) as database, database:
             database.execute(
-                "UPDATE raw_artifacts SET expired = 1, removed_at = ? "
-                "WHERE digest = ?",
+                "UPDATE raw_artifacts SET expired = 1, removed_at = ? WHERE digest = ?",
                 (future, digest),
             )
             database.execute(
@@ -1240,11 +1294,13 @@ class RawLogExpiryTests(unittest.TestCase):
 
         registry_path = self.artifact_directory / ".raw-log-registry.json"
         registry = json.loads(registry_path.read_text(encoding="utf-8"))
-        registry["records"][digest].update({
-            "expired": True,
-            "expired_at": future,
-            "removed_at": future,
-        })
+        registry["records"][digest].update(
+            {
+                "expired": True,
+                "expired_at": future,
+                "removed_at": future,
+            }
+        )
         copy_record = next(iter(registry["copies"].values()))
         copy_record.update({"status": "removed", "removed_at": future})
         registry_path.write_text(
@@ -1277,11 +1333,13 @@ class RawLogExpiryTests(unittest.TestCase):
                 (digest,),
             )
         registry = json.loads(registry_path.read_text(encoding="utf-8"))
-        registry["records"][digest].update({
-            "expired": True,
-            "expired_at": past,
-            "removed_at": None,
-        })
+        registry["records"][digest].update(
+            {
+                "expired": True,
+                "expired_at": past,
+                "removed_at": None,
+            }
+        )
         copy_record.update({"status": "pending_cleanup", "removed_at": None})
         registry_path.write_text(
             json.dumps(registry, sort_keys=True, separators=(",", ":")),
@@ -1344,8 +1402,7 @@ class RawLogExpiryTests(unittest.TestCase):
         )
         with closing(sqlite3.connect(self.database)) as database:
             database.execute(
-                "UPDATE run_state SET resumable = 1 "
-                "WHERE run_id = 'run-1'"
+                "UPDATE run_state SET resumable = 1 WHERE run_id = 'run-1'"
             )
             database.commit()
 
@@ -1376,12 +1433,39 @@ class RawLogExpiryTests(unittest.TestCase):
         self._start_run()
         with self.assertRaises(RunLifecycleConflictError):
             self.store.end_run("run-1", stage="review")
+        with self.assertRaisesRegex(
+            RunLifecycleConflictError, "canonical lowercase strings"
+        ):
+            self.store.end_run("run-1", stage=" COMPLETED ")
+        with self.assertRaisesRegex(
+            RunLifecycleConflictError, "must use the run_ended event"
+        ):
+            self.store.transition(
+                "run-1",
+                expected_version=1,
+                stage="completed",
+                command_id="generic-terminal-event",
+                actor="runner",
+                event_type="advanced",
+            )
 
         state = self.store.get_state("run-1")
         self.assertFalse(state.ended)
         self.assertEqual(state.stage, "ready")
 
-        self.store.end_run("run-1")
+        ended = self.store.end_run("run-1")
+        self.assertEqual(self.store.get_state("run-1").ended_at, ended.timestamp)
+        with self.assertRaisesRegex(
+            RunLifecycleConflictError, "ended or inconsistent state"
+        ):
+            self.store.transition(
+                "run-1",
+                expected_version=2,
+                stage="cancelled",
+                command_id="second-terminal-event",
+                actor="runner",
+                event_type="run_ended",
+            )
         with self.assertRaises(RunLifecycleConflictError):
             self.store.transition(
                 "run-1",
@@ -1395,6 +1479,97 @@ class RawLogExpiryTests(unittest.TestCase):
         self.assertTrue(ended_state.ended)
         self.assertFalse(ended_state.resumable)
         self.assertEqual(ended_state.stage, "completed")
+
+    def test_end_run_requires_original_actor_and_exact_idempotent_request(self) -> None:
+        """End retries retain the original actor, stage, time, and version."""
+
+        self._start_run()
+        end_time = datetime.now(UTC) - timedelta(seconds=1)
+        with self.assertRaisesRegex(RunLifecycleConflictError, "run_started actor"):
+            self.store.end_run(
+                "run-1",
+                ended_at=end_time,
+                expected_version=1,
+                command_id="foreign-run-end",
+                actor="runner:attacker",
+            )
+        self.assertEqual(self.store.get_state("run-1").version, 1)
+        with self.assertRaisesRegex(
+            RunLifecycleConflictError, "durable run_started actor"
+        ):
+            self.store.transition(
+                "run-1",
+                expected_version=1,
+                stage="completed",
+                command_id="direct-foreign-run-end",
+                actor="runner:attacker",
+                event_type="run_ended",
+                ended=True,
+                ended_at=end_time,
+                resumable=False,
+            )
+        self.assertEqual(self.store.get_state("run-1").version, 1)
+
+        end_evidence = self.store.artifacts.publish(b"durable end evidence")
+        ended = self.store.end_run(
+            "run-1",
+            ended_at=end_time,
+            expected_version=1,
+            stage="completed",
+            command_id="accepted-run-end",
+            actor="runner",
+            evidence=(end_evidence,),
+        )
+        self.assertEqual(self.store.get_state("run-1").ended_at, ended.timestamp)
+        retried = self.store.end_run(
+            "run-1",
+            ended_at=end_time,
+            expected_version=1,
+            stage="completed",
+            command_id="accepted-run-end",
+            actor="runner",
+            evidence=(end_evidence,),
+        )
+        self.assertEqual(retried, ended)
+        other_evidence = self.store.artifacts.publish(b"different end evidence")
+        with self.assertRaisesRegex(StateConflictError, "retry evidence differs"):
+            self.store.end_run(
+                "run-1",
+                ended_at=end_time,
+                expected_version=1,
+                stage="completed",
+                command_id="accepted-run-end",
+                actor="runner",
+                evidence=(other_evidence,),
+            )
+
+        with self.assertRaisesRegex(StateConflictError, "already ended at stage"):
+            self.store.end_run(
+                "run-1",
+                ended_at=end_time,
+                expected_version=1,
+                stage="cancelled",
+                command_id="accepted-run-end",
+                actor="runner",
+            )
+        with self.assertRaisesRegex(StateConflictError, "ended from version"):
+            self.store.end_run(
+                "run-1",
+                ended_at=end_time,
+                expected_version=2,
+                stage="completed",
+                command_id="accepted-run-end",
+                actor="runner",
+            )
+        with self.assertRaisesRegex(StateConflictError, "already ended at"):
+            self.store.end_run(
+                "run-1",
+                ended_at=end_time - timedelta(seconds=1),
+                expected_version=1,
+                stage="completed",
+                command_id="accepted-run-end",
+                actor="runner",
+            )
 
     def test_sidecar_digest_must_match_lookup_key_and_sqlite(
         self,
@@ -1441,9 +1616,7 @@ class RawLogExpiryTests(unittest.TestCase):
         self.store.end_run("run-1", ended_at=old_end)
 
         registry_path = self.artifact_directory / ".raw-log-registry.json"
-        original_registry = json.loads(
-            registry_path.read_text(encoding="utf-8")
-        )
+        original_registry = json.loads(registry_path.read_text(encoding="utf-8"))
         copy_id = next(iter(original_registry["copies"]))
         metadata_mutations = (
             {"created_at": "2026-12-01T00:00:00+00:00"},
@@ -1510,8 +1683,7 @@ class RawLogExpiryTests(unittest.TestCase):
 
         with closing(sqlite3.connect(self.database)) as database:
             database.execute(
-                "UPDATE raw_artifacts SET attempt_id = NULL "
-                "WHERE digest = ?",
+                "UPDATE raw_artifacts SET attempt_id = NULL WHERE digest = ?",
                 (digest,),
             )
             database.commit()
@@ -1529,8 +1701,7 @@ class RawLogExpiryTests(unittest.TestCase):
 
         with closing(sqlite3.connect(self.database)) as database:
             database.execute(
-                "UPDATE raw_artifacts SET attempt_id = 'attempt-a' "
-                "WHERE digest = ?",
+                "UPDATE raw_artifacts SET attempt_id = 'attempt-a' WHERE digest = ?",
                 (digest,),
             )
             database.commit()
@@ -1676,9 +1847,7 @@ class RawLogExpiryTests(unittest.TestCase):
         self,
     ) -> None:
         standalone_directory = Path(tempfile.mkdtemp())
-        self.addCleanup(
-            lambda: shutil.rmtree(standalone_directory, ignore_errors=True)
-        )
+        self.addCleanup(lambda: shutil.rmtree(standalone_directory, ignore_errors=True))
         standalone = ArtifactStore(standalone_directory / "artifacts")
         standalone.set_run_lifecycle(
             "standalone-run",
@@ -1688,7 +1857,8 @@ class RawLogExpiryTests(unittest.TestCase):
             stage="active",
         )
         with patch.object(
-            artifacts_module, "utc_now",
+            artifacts_module,
+            "utc_now",
             return_value=datetime.now(UTC) - timedelta(days=32),
         ):
             digest = standalone.publish_raw(
@@ -1755,9 +1925,7 @@ class RawLogExpiryTests(unittest.TestCase):
 
     def test_standalone_malformed_end_timestamp_fails_closed(self) -> None:
         standalone_directory = Path(tempfile.mkdtemp())
-        self.addCleanup(
-            lambda: shutil.rmtree(standalone_directory, ignore_errors=True)
-        )
+        self.addCleanup(lambda: shutil.rmtree(standalone_directory, ignore_errors=True))
         artifact_directory = standalone_directory / "artifacts"
         standalone = ArtifactStore(artifact_directory)
         standalone.set_run_lifecycle(
@@ -1770,9 +1938,7 @@ class RawLogExpiryTests(unittest.TestCase):
         digest = standalone.publish_raw(b"standalone bytes", "standalone-run")
 
         registry_path = artifact_directory / ".raw-log-registry.json"
-        original_registry = json.loads(
-            registry_path.read_text(encoding="utf-8")
-        )
+        original_registry = json.loads(registry_path.read_text(encoding="utf-8"))
         for field, value in (("ended_at", 12345), ("stage", 12345)):
             with self.subTest(field=field):
                 expected_error = (
@@ -1805,9 +1971,7 @@ class RawLogExpiryTests(unittest.TestCase):
 
     def test_standalone_cleanup_rejects_missing_raw_metadata(self) -> None:
         standalone_directory = Path(tempfile.mkdtemp())
-        self.addCleanup(
-            lambda: shutil.rmtree(standalone_directory, ignore_errors=True)
-        )
+        self.addCleanup(lambda: shutil.rmtree(standalone_directory, ignore_errors=True))
         artifact_directory = standalone_directory / "artifacts"
         standalone = ArtifactStore(artifact_directory)
         standalone.set_run_lifecycle(
@@ -1890,9 +2054,7 @@ class RawLogExpiryTests(unittest.TestCase):
 
     def test_registry_load_reads_opened_inode_after_path_swap(self) -> None:
         standalone_directory = Path(tempfile.mkdtemp())
-        self.addCleanup(
-            lambda: shutil.rmtree(standalone_directory, ignore_errors=True)
-        )
+        self.addCleanup(lambda: shutil.rmtree(standalone_directory, ignore_errors=True))
         artifact_directory = standalone_directory / "artifacts"
         standalone = ArtifactStore(artifact_directory)
         standalone.set_run_lifecycle(
@@ -1906,19 +2068,21 @@ class RawLogExpiryTests(unittest.TestCase):
         saved_registry = artifact_directory / ".registry-original.json"
         attacker_registry = standalone_directory / "attacker-registry.json"
         attacker_registry.write_text(
-            json.dumps({
-                "format": "peach-raw-log-registry-1",
-                "records": {},
-                "copies": {},
-                "runs": {
-                    "race-run": {
-                        "ended": False,
-                        "ended_at": None,
-                        "resumable": True,
-                        "stage": "active",
+            json.dumps(
+                {
+                    "format": "peach-raw-log-registry-1",
+                    "records": {},
+                    "copies": {},
+                    "runs": {
+                        "race-run": {
+                            "ended": False,
+                            "ended_at": None,
+                            "resumable": True,
+                            "stage": "active",
+                        },
                     },
-                },
-            }),
+                }
+            ),
             encoding="utf-8",
         )
         attacker_registry.chmod(0o600)
@@ -2040,9 +2204,7 @@ class RawLogExpiryTests(unittest.TestCase):
         artifacts_module.os.close = close_once
         try:
             with self.assertRaises(RawLogCleanupError):
-                self.store.artifacts._open_managed_destination_directory(
-                    destination
-                )
+                self.store.artifacts._open_managed_destination_directory(destination)
         finally:
             artifacts_module.os.close = original_close
 
@@ -2108,9 +2270,7 @@ class RawLogExpiryTests(unittest.TestCase):
 
         def run_cleanup() -> None:
             try:
-                cleanup_results.append(
-                    self.store.cleanup_expired_raw_logs()
-                )
+                cleanup_results.append(self.store.cleanup_expired_raw_logs())
             except BaseException as error:
                 cleanup_errors.append(error)
 
@@ -2272,10 +2432,7 @@ class RawLogExpiryTests(unittest.TestCase):
         self.assertFalse((self.artifact_directory / digest).exists())
         final_history = final.audit_events("run-1")
         self.assertGreaterEqual(len(final_history), 2)
-        self.assertTrue(any(
-            event.event_type == "run_ended"
-            for event in final_history
-        ))
+        self.assertTrue(any(event.event_type == "run_ended" for event in final_history))
         removed = final.cleanup_expired_raw_logs()
         self.assertEqual(removed, (digest,))
         self.assertEqual(final.cleanup_expired_raw_logs(), ())
@@ -2342,8 +2499,7 @@ class RawLogExpiryTests(unittest.TestCase):
 
         with closing(sqlite3.connect(self.database)) as database:
             database.execute(
-                "UPDATE raw_artifacts SET run_id = 'run-stale' "
-                "WHERE digest = ?",
+                "UPDATE raw_artifacts SET run_id = 'run-stale' WHERE digest = ?",
                 (digest,),
             )
             database.commit()
@@ -2502,10 +2658,7 @@ class RawLogExpiryTests(unittest.TestCase):
         ) -> None:
             nonlocal swapped
             original_replace(source, target, *args, **kwargs)
-            if (
-                target == destination.name
-                and isinstance(kwargs.get("dst_dir_fd"), int)
-            ):
+            if target == destination.name and isinstance(kwargs.get("dst_dir_fd"), int):
                 artifacts_module.os.unlink(
                     target,
                     dir_fd=kwargs["dst_dir_fd"],
@@ -2568,7 +2721,8 @@ class RawLogExpiryTests(unittest.TestCase):
             return result
 
         with patch.object(
-            self.store.artifacts, "_verify_managed_copy_at",
+            self.store.artifacts,
+            "_verify_managed_copy_at",
             side_effect=swap_after_verify,
         ):
             with self.assertRaises(RawLogCleanupError):
@@ -2672,8 +2826,12 @@ class RawLogExpiryTests(unittest.TestCase):
                 raise OSError("injected rollback sidecar failure")
             original_write(registry)
 
-        with patch.object(self.store.artifacts, "_verify_managed_copy_at", fail_after_complete):
-            with patch.object(self.store.artifacts, "_write_registry", fail_pending_write):
+        with patch.object(
+            self.store.artifacts, "_verify_managed_copy_at", fail_after_complete
+        ):
+            with patch.object(
+                self.store.artifacts, "_write_registry", fail_pending_write
+            ):
                 with self.assertRaisesRegex(OSError, "rollback sidecar"):
                     self.store.copy_raw(digest, destination, run_id="run-1")
         with closing(sqlite3.connect(self.database)) as database:
@@ -2700,10 +2858,13 @@ class RawLogExpiryTests(unittest.TestCase):
                 digest = self._publish_raw(
                     f"raw-{recover_by_cleanup}".encode(), run_id=run_id
                 )
-                destination = self.artifact_directory / f"reset-{recover_by_cleanup}.raw"
+                destination = (
+                    self.artifact_directory / f"reset-{recover_by_cleanup}.raw"
+                )
                 self.store.copy_raw(digest, destination, run_id=run_id)
                 with patch.object(
-                    self.store.artifacts, "_write_registry",
+                    self.store.artifacts,
+                    "_write_registry",
                     side_effect=OSError("interrupted pending sidecar"),
                 ):
                     with self.assertRaises(OSError):
@@ -2779,7 +2940,9 @@ class RawLogExpiryTests(unittest.TestCase):
             with patch.object(standalone, "_write_registry", fail_rollback):
                 with self.assertRaisesRegex(OSError, "rollback failure"):
                     standalone.copy_raw(digest, destination, run_id="run")
-        self.assertEqual(standalone.copy_raw(digest, destination, run_id="run"), destination)
+        self.assertEqual(
+            standalone.copy_raw(digest, destination, run_id="run"), destination
+        )
         self.assertEqual(destination.read_bytes(), b"standalone copy")
 
     def test_missing_tampered_and_tampered_registry_artifacts_fail_explicitly(
@@ -2853,10 +3016,81 @@ class RawLogExpiryTests(unittest.TestCase):
         self.assertFalse(state.ended)
         self.assertTrue(state.resumable)
         self.assertIsNone(state.ended_at)
-        self.assertEqual(reopened.audit_events("run-1")[0].command_id,
-                         "legacy-start")
+        self.assertEqual(reopened.audit_events("run-1")[0].command_id, "legacy-start")
 
-    def test_schema_v1_terminal_stage_without_audit_rows_blocks_raw(
+    def test_schema_v1_restored_lifecycle_replay_rejects_invalid_timestamps(
+        self,
+    ) -> None:
+        """Migration preserves history while decision replay rejects bad times."""
+
+        timestamps = (
+            "not-a-time",
+            (datetime.now(UTC) + timedelta(days=1)).isoformat(),
+        )
+        for index, timestamp in enumerate(timestamps):
+            with self.subTest(timestamp=timestamp):
+                with tempfile.TemporaryDirectory() as temporary:
+                    migration_directory = Path(temporary) / "control"
+                    migration_directory.mkdir(mode=0o700)
+                    migration_database = migration_directory / "state.sqlite3"
+                    migration_database.touch(mode=0o600)
+                    with closing(sqlite3.connect(migration_database)) as database:
+                        database.executescript(
+                            """
+                            CREATE TABLE run_state (
+                                run_id TEXT PRIMARY KEY NOT NULL,
+                                version INTEGER NOT NULL CHECK (version > 0),
+                                stage TEXT NOT NULL
+                            );
+                            CREATE TABLE audit_events (
+                                run_id TEXT NOT NULL
+                                    REFERENCES run_state (run_id),
+                                version INTEGER NOT NULL
+                                    CHECK (version > 0),
+                                stage TEXT NOT NULL,
+                                command_id TEXT NOT NULL UNIQUE,
+                                actor TEXT NOT NULL,
+                                event_type TEXT NOT NULL,
+                                timestamp TEXT NOT NULL,
+                                attempt_id TEXT,
+                                evidence TEXT NOT NULL,
+                                PRIMARY KEY (run_id, version)
+                            );
+                            INSERT INTO run_state (run_id, version, stage)
+                            VALUES ('run-1', 1, 'ready');
+                            PRAGMA user_version = 1;
+                            """
+                        )
+                        with database:
+                            database.execute(
+                                """INSERT INTO audit_events (
+                                    run_id, version, stage, command_id, actor,
+                                    event_type, timestamp, attempt_id, evidence
+                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                (
+                                    "run-1",
+                                    1,
+                                    "ready",
+                                    f"legacy-start-{index}",
+                                    "runner",
+                                    "run_started",
+                                    timestamp,
+                                    None,
+                                    "[]",
+                                ),
+                            )
+
+                    reopened = StateStore(migration_directory)
+                    restored_events = reopened.audit_events("run-1")
+                    self.assertEqual(restored_events[0].event_type, "run_started")
+                    with self.assertRaisesRegex(
+                        decisions_module.StaleDecisionError, "timestamp"
+                    ):
+                        decisions_module._validate_decision_lifecycle(
+                            restored_events, "run-1", "runner"
+                        )
+
+    def test_schema_v1_terminal_stage_without_audit_rows_rejects_migration(
         self,
     ) -> None:
         migration_temp = tempfile.TemporaryDirectory()
@@ -2891,22 +3125,18 @@ class RawLogExpiryTests(unittest.TestCase):
                 """
             )
 
-        reopened = StateStore(migration_directory)
-        state = reopened.get_state("run-no-audit")
-        self.assertTrue(state.ended)
-        self.assertFalse(state.resumable)
-        self.assertIsNone(state.ended_at)
-        with self.assertRaises(InvalidRunEndTimeError):
-            reopened.publish_raw(
-                b"no-audit migrated raw",
-                "run-no-audit",
-                attempt_id="attempt-no-audit",
+        with self.assertRaisesRegex(
+            RunLifecycleConflictError, "exactly one terminal audit event"
+        ):
+            StateStore(migration_directory)
+        with closing(sqlite3.connect(migration_database)) as database:
+            self.assertEqual(database.execute("PRAGMA user_version").fetchone()[0], 1)
+            self.assertNotIn(
+                "ended",
+                {row[1] for row in database.execute("PRAGMA table_info(run_state)")},
             )
-        with self.assertRaises(InvalidRunEndTimeError):
-            reopened.cleanup_expired_raw_logs()
-        self.assertEqual(reopened.audit_events("run-no-audit"), ())
 
-    def test_schema_v1_terminal_event_remains_terminal_after_paused_event(
+    def test_schema_v1_terminal_event_after_end_rejects_migration(
         self,
     ) -> None:
         migration_temp = tempfile.TemporaryDirectory()
@@ -2957,17 +3187,12 @@ class RawLogExpiryTests(unittest.TestCase):
                 """
             )
 
-        reopened = StateStore(migration_directory)
-        state = reopened.get_state("run-terminal")
-        self.assertTrue(state.ended)
-        self.assertFalse(state.resumable)
-        self.assertEqual(
-            state.ended_at,
-            "2026-11-01T12:00:00+00:00",
-        )
-        self.assertEqual(state.stage, "completed")
+        with self.assertRaisesRegex(
+            RunLifecycleConflictError, "inconsistent terminal audit evidence"
+        ):
+            StateStore(migration_directory)
 
-    def test_schema_v1_newest_terminal_invalid_does_not_fallback(
+    def test_schema_v1_multiple_terminal_events_reject_migration(
         self,
     ) -> None:
         migration_temp = tempfile.TemporaryDirectory()
@@ -3018,19 +3243,111 @@ class RawLogExpiryTests(unittest.TestCase):
                 """
             )
 
-        reopened = StateStore(migration_directory)
-        state = reopened.get_state("run-ambiguous")
-        self.assertTrue(state.ended)
-        self.assertFalse(state.resumable)
-        self.assertIsNone(state.ended_at)
-        with self.assertRaises(InvalidRunEndTimeError):
-            reopened.publish_raw(
-                b"ambiguous migrated raw",
-                "run-ambiguous",
-                attempt_id="attempt-ambiguous",
-            )
-        with self.assertRaises(InvalidRunEndTimeError):
-            reopened.cleanup_expired_raw_logs()
+        with self.assertRaisesRegex(
+            RunLifecycleConflictError, "exactly one terminal audit event"
+        ):
+            StateStore(migration_directory)
+
+    def test_schema_v1_rejects_contradictory_terminal_evidence(self) -> None:
+        """Reject mismatched stage, actor, and timestamp migration evidence."""
+
+        cases = (
+            (
+                "run_cancelled",
+                "completed",
+                "completed",
+                "runner",
+                "2026-11-01T12:00:00+00:00",
+                RunLifecycleConflictError,
+                "inconsistent terminal audit evidence",
+            ),
+            (
+                "run_completed",
+                "completed",
+                "completed",
+                "runner:attacker",
+                "2026-11-01T12:00:00+00:00",
+                RunLifecycleConflictError,
+                "inconsistent terminal actor history",
+            ),
+            (
+                "run_completed",
+                "completed",
+                "completed",
+                "runner",
+                (datetime.now(UTC) + timedelta(days=1)).isoformat(),
+                InvalidRunEndTimeError,
+                "future terminal timestamp",
+            ),
+        )
+        for index, (
+            event_type,
+            event_stage,
+            state_stage,
+            end_actor,
+            end_timestamp,
+            error_type,
+            error_message,
+        ) in enumerate(cases):
+            with self.subTest(event_type=event_type, end_actor=end_actor):
+                temporary = tempfile.TemporaryDirectory()
+                self.addCleanup(temporary.cleanup)
+                migration_directory = Path(temporary.name) / "control"
+                migration_directory.mkdir(mode=0o700)
+                migration_database = migration_directory / "state.sqlite3"
+                migration_database.touch(mode=0o600)
+                with closing(sqlite3.connect(migration_database)) as database:
+                    database.executescript(
+                        """
+                        CREATE TABLE run_state (
+                            run_id TEXT PRIMARY KEY NOT NULL,
+                            version INTEGER NOT NULL CHECK (version > 0),
+                            stage TEXT NOT NULL
+                        );
+                        CREATE TABLE audit_events (
+                            run_id TEXT NOT NULL REFERENCES run_state (run_id),
+                            version INTEGER NOT NULL CHECK (version > 0),
+                            stage TEXT NOT NULL,
+                            command_id TEXT NOT NULL UNIQUE,
+                            actor TEXT NOT NULL,
+                            event_type TEXT NOT NULL,
+                            timestamp TEXT NOT NULL,
+                            attempt_id TEXT,
+                            evidence TEXT NOT NULL,
+                            PRIMARY KEY (run_id, version)
+                        );
+                        """
+                    )
+                    run_id = f"run-contradictory-{index}"
+                    database.execute(
+                        "INSERT INTO run_state VALUES (?, 2, ?)",
+                        (run_id, state_stage),
+                    )
+                    database.execute(
+                        """INSERT INTO audit_events VALUES (
+                            ?, 1, 'ready', ?, 'runner', 'run_started',
+                            '2026-11-01T11:00:00+00:00', NULL, '[]'
+                        )""",
+                        (run_id, f"start-{index}"),
+                    )
+                    database.execute(
+                        """INSERT INTO audit_events VALUES (
+                            ?, 2, ?, ?, ?, ?, ?, NULL, '[]'
+                        )""",
+                        (
+                            run_id,
+                            event_stage,
+                            f"end-{index}",
+                            end_actor,
+                            event_type,
+                            end_timestamp,
+                        ),
+                    )
+                    database.execute("PRAGMA user_version = 1")
+                    database.commit()
+
+                with self.assertRaisesRegex(error_type, error_message):
+                    StateStore(migration_directory)
 
     def test_schema_v1_migrates_terminal_audit_end_time(self) -> None:
         migration_temp = tempfile.TemporaryDirectory()
@@ -3065,6 +3382,14 @@ class RawLogExpiryTests(unittest.TestCase):
                     run_id, version, stage, command_id, actor,
                     event_type, timestamp, attempt_id, evidence
                 ) VALUES (
+                    'run-completed', 1, 'ready', 'legacy-start',
+                    'runner', 'run_started',
+                    '2026-11-01T11:00:00+00:00', NULL, '[]'
+                );
+                INSERT INTO audit_events (
+                    run_id, version, stage, command_id, actor,
+                    event_type, timestamp, attempt_id, evidence
+                ) VALUES (
                     'run-completed', 2, 'completed', 'legacy-complete',
                     'runner', 'run_completed',
                     '2026-11-01T12:00:00+00:00', NULL, '[]'
@@ -3089,12 +3414,12 @@ class RawLogExpiryTests(unittest.TestCase):
             )
         removed = reopened.cleanup_expired_raw_logs()
         self.assertEqual(removed, ())
-        self.assertEqual(
-            reopened.audit_events("run-completed")[0].command_id,
-            "legacy-complete",
-        )
+        events = reopened.audit_events("run-completed")
+        self.assertEqual(events[-1].command_id, "legacy-complete")
+        self.assertEqual(events[-1].event_type, "run_ended")
+        decisions_module._validate_decision_lifecycle(events, "run-completed", "runner")
 
-    def test_schema_v1_terminal_without_trustworthy_time_blocks_raw(
+    def test_schema_v1_terminal_without_trustworthy_time_rejects_migration(
         self,
     ) -> None:
         migration_temp = tempfile.TemporaryDirectory()
@@ -3124,12 +3449,20 @@ class RawLogExpiryTests(unittest.TestCase):
                     PRIMARY KEY (run_id, version)
                 );
                 INSERT INTO run_state (run_id, version, stage)
-                VALUES ('run-blocked', 1, 'completed');
+                VALUES ('run-blocked', 2, 'completed');
                 INSERT INTO audit_events (
                     run_id, version, stage, command_id, actor,
                     event_type, timestamp, attempt_id, evidence
                 ) VALUES (
-                    'run-blocked', 1, 'completed', 'legacy-complete',
+                    'run-blocked', 1, 'ready', 'legacy-start',
+                    'runner', 'run_started',
+                    '2026-11-01T11:00:00+00:00', NULL, '[]'
+                );
+                INSERT INTO audit_events (
+                    run_id, version, stage, command_id, actor,
+                    event_type, timestamp, attempt_id, evidence
+                ) VALUES (
+                    'run-blocked', 2, 'completed', 'legacy-complete',
                     'runner', 'run_completed', 'not-a-time',
                     NULL, '[]'
                 );
@@ -3137,23 +3470,68 @@ class RawLogExpiryTests(unittest.TestCase):
                 """
             )
 
-        reopened = StateStore(migration_directory)
-        state = reopened.get_state("run-blocked")
-        self.assertTrue(state.ended)
-        self.assertFalse(state.resumable)
-        self.assertIsNone(state.ended_at)
-        with self.assertRaises(InvalidRunEndTimeError):
-            reopened.publish_raw(
-                b"blocked migrated raw",
-                "run-blocked",
-                attempt_id="attempt-blocked",
+        with self.assertRaisesRegex(
+            InvalidRunEndTimeError, "trustworthy terminal timestamp"
+        ):
+            StateStore(migration_directory)
+        with closing(sqlite3.connect(migration_database)) as database:
+            self.assertEqual(database.execute("PRAGMA user_version").fetchone()[0], 1)
+
+    def test_schema_v1_migration_rejects_noncanonical_stage_values(self) -> None:
+        """Migration preserves malformed evidence for explicit repair."""
+
+        migration_temp = tempfile.TemporaryDirectory()
+        self.addCleanup(migration_temp.cleanup)
+        migration_directory = Path(migration_temp.name) / "control"
+        migration_directory.mkdir(mode=0o700)
+        migration_database = migration_directory / "state.sqlite3"
+        migration_database.touch(mode=0o600)
+        with closing(sqlite3.connect(migration_database)) as database:
+            database.executescript(
+                """
+                CREATE TABLE run_state (
+                    run_id TEXT PRIMARY KEY NOT NULL,
+                    version INTEGER NOT NULL CHECK (version > 0),
+                    stage TEXT NOT NULL
+                );
+                CREATE TABLE audit_events (
+                    run_id TEXT NOT NULL REFERENCES run_state (run_id),
+                    version INTEGER NOT NULL CHECK (version > 0),
+                    stage TEXT NOT NULL,
+                    command_id TEXT NOT NULL UNIQUE,
+                    actor TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    timestamp TEXT NOT NULL,
+                    attempt_id TEXT,
+                    evidence TEXT NOT NULL,
+                    PRIMARY KEY (run_id, version)
+                );
+                INSERT INTO run_state (run_id, version, stage)
+                VALUES ('run-malformed', 1, ' READY ');
+                INSERT INTO audit_events (
+                    run_id, version, stage, command_id, actor,
+                    event_type, timestamp, attempt_id, evidence
+                ) VALUES (
+                    'run-malformed', 1, ' READY ', 'legacy-start',
+                    'runner', 'run_started',
+                    '2026-11-01T12:00:00+00:00', NULL, '[]'
+                );
+                PRAGMA user_version = 1;
+                """
             )
-        with self.assertRaises(InvalidRunEndTimeError):
-            reopened.cleanup_expired_raw_logs()
-        self.assertEqual(
-            reopened.audit_events("run-blocked")[0].command_id,
-            "legacy-complete",
-        )
+
+        with self.assertRaisesRegex(
+            RunLifecycleConflictError, "canonical lowercase strings"
+        ):
+            StateStore(migration_directory)
+        with closing(sqlite3.connect(migration_database)) as database:
+            self.assertEqual(database.execute("PRAGMA user_version").fetchone()[0], 1)
+            self.assertEqual(
+                database.execute(
+                    "SELECT stage FROM run_state WHERE run_id = 'run-malformed'"
+                ).fetchone()[0],
+                " READY ",
+            )
 
     def test_primary_checkout_identity_and_status_are_unchanged(self) -> None:
         root = Path(__file__).resolve().parents[1]

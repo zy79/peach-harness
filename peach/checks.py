@@ -48,6 +48,7 @@ from .plan import (
     SourceSpan,
     SourceText,
     load_confirmed_plan,
+    load_confirmed_plan_record,
 )
 from .workspace import ManagedWorkspace
 
@@ -275,13 +276,23 @@ def _check_contract_document(
     plan_digest: str,
     contracts: tuple[CheckContractSource, ...],
     confirmed_by: str,
+    *,
+    exact_plan_record: bool = False,
 ) -> dict[str, object]:
-    """Validate coverage and build the exact owner confirmation document."""
+    """Validate coverage and build the exact owner confirmation document.
+
+    Confirmation uses the current authoritative source. Reopening an existing
+    artifact uses its exact immutable plan record, leaving current-path drift
+    checks to the live execution caller.
+    """
     if not isinstance(confirmed_by, str) or not confirmed_by.strip():
         raise CheckContractConfirmationError("A verified Owner identity is required")
-    plan = load_confirmed_plan(store, plan_digest)
+    load_plan = load_confirmed_plan_record if exact_plan_record else load_confirmed_plan
+    plan = load_plan(store, plan_digest)
     if plan.artifact_digest != plan_digest:
-        raise CheckContractConfirmationError("Confirm contracts against the current plan record")
+        raise CheckContractConfirmationError(
+            "Confirm contracts against the current plan record"
+        )
     if confirmed_by.strip() != plan.confirmed_by:
         raise CheckContractConfirmationError(
             "Check contracts must be confirmed by the plan Owner"
@@ -292,9 +303,13 @@ def _check_contract_document(
     for item in plan.mapping.dispatchable_items:
         if not item.checks:
             raise CheckContractConfirmationError(f"Step {item.id} has no mapped checks")
-        required.update((item.id, _json_bytes(asdict(source))) for source in item.checks)
+        required.update(
+            (item.id, _json_bytes(asdict(source))) for source in item.checks
+        )
     if not required:
-        raise CheckContractConfirmationError("The plan has no dispatchable check fields")
+        raise CheckContractConfirmationError(
+            "The plan has no dispatchable check fields"
+        )
     covered: set[tuple[str, bytes]] = set()
     entries = []
     seen: set[CheckContractSource] = set()
@@ -309,16 +324,22 @@ def _check_contract_document(
             raise CheckContractConfirmationError("Invalid check contract")
         source_key = (contract.step_id, _json_bytes(asdict(contract.source)))
         if source_key not in required or contract in seen:
-            raise CheckContractConfirmationError("Invalid or duplicate check source reference")
+            raise CheckContractConfirmationError(
+                "Invalid or duplicate check source reference"
+            )
         seen.add(contract)
         covered.add(source_key)
-        entries.append({
-            "step_id": contract.step_id,
-            "source": asdict(contract.source),
-            "check": asdict(contract.check),
-        })
+        entries.append(
+            {
+                "step_id": contract.step_id,
+                "source": asdict(contract.source),
+                "check": asdict(contract.check),
+            }
+        )
     if covered != required:
-        raise CheckContractConfirmationError("Every mapped check field requires confirmation")
+        raise CheckContractConfirmationError(
+            "Every mapped check field requires confirmation"
+        )
     return {
         "format": "peach-confirmed-check-contracts-1",
         "plan_digest": plan_digest,
@@ -331,45 +352,72 @@ def _check_contract_document(
 def load_check_contracts(
     store: ArtifactStore, digest: str
 ) -> tuple[str, tuple[CheckContractSource, ...]]:
-    """Reopen confirmed contracts and revalidate their plan and source coverage.
+    """Reopen historical contracts against their exact immutable plan record.
 
     The caller must obtain ``digest`` from the trusted Owner approval record;
     content addressing alone does not authenticate who approved an artifact.
+    Live execution must separately load the current plan so path drift is
+    detected before using these source-bound contracts.
+
     Returns the referenced plan digest and source-bound contracts.
     """
     try:
         document = _strict_json_loads(store.read(digest))
-        if not isinstance(document, dict) or set(document) != {
-            "format", "plan_digest", "execution_revision", "confirmed_by", "contracts"
-        } or document["format"] != "peach-confirmed-check-contracts-1":
+        if (
+            not isinstance(document, dict)
+            or set(document)
+            != {
+                "format",
+                "plan_digest",
+                "execution_revision",
+                "confirmed_by",
+                "contracts",
+            }
+            or document["format"] != "peach-confirmed-check-contracts-1"
+        ):
             raise CheckContractConfirmationError("Invalid check confirmation document")
         if not isinstance(document["contracts"], list):
             raise CheckContractConfirmationError("Invalid check contract list")
         contracts = []
         for entry in document["contracts"]:
-            if not isinstance(entry, dict) or set(entry) != {"step_id", "source", "check"}:
+            if not isinstance(entry, dict) or set(entry) != {
+                "step_id",
+                "source",
+                "check",
+            }:
                 raise CheckContractConfirmationError("Invalid check contract entry")
             source = entry["source"]
             check = dict(entry["check"])
             check["command"] = tuple(check["command"])
             check["environment"] = tuple(tuple(pair) for pair in check["environment"])
             check["declared_outputs"] = tuple(check["declared_outputs"])
-            contracts.append(CheckContractSource(
-                step_id=entry["step_id"],
-                source=SourceText(
-                    text=source["text"], source_span=SourceSpan(**source["source_span"])
-                ),
-                check=CheckDefinition(**check),
-            ))
+            contracts.append(
+                CheckContractSource(
+                    step_id=entry["step_id"],
+                    source=SourceText(
+                        text=source["text"],
+                        source_span=SourceSpan(**source["source_span"]),
+                    ),
+                    check=CheckDefinition(**check),
+                )
+            )
         result = tuple(contracts)
         expected = _check_contract_document(
-            store, document["plan_digest"], result, document["confirmed_by"]
+            store,
+            document["plan_digest"],
+            result,
+            document["confirmed_by"],
+            exact_plan_record=True,
         )
         if _json_bytes(expected) != _json_bytes(document):
-            raise CheckContractConfirmationError("Check confirmation does not match its source")
+            raise CheckContractConfirmationError(
+                "Check confirmation does not match its source"
+            )
         return document["plan_digest"], result
     except (OSError, ValueError, TypeError, KeyError, RecursionError) as error:
-        raise CheckContractConfirmationError("Cannot reopen check confirmation") from error
+        raise CheckContractConfirmationError(
+            "Cannot reopen check confirmation"
+        ) from error
 
 
 @dataclass(frozen=True)
@@ -563,12 +611,17 @@ def verify_fixture_cumulative_checks(
         raise CheckReceiptVerificationError("Ambiguous plan or authority snapshot")
     try:
         required = _select_cumulative_checks(
-            contracts, load_confirmed_plan(store, plan_digest).mapping,
-            history.current_step, history.accepted_steps,
+            contracts,
+            load_confirmed_plan(store, plan_digest).mapping,
+            history.current_step,
+            history.accepted_steps,
         )
         _verify_attempt_index(execution)
         _verify_cumulative_checks(
-            store, workspace, required, execution.bindings,
+            store,
+            workspace,
+            required,
+            execution.bindings,
             candidate_digest=execution.candidate_digest,
             evaluation_id=execution.evaluation_id,
         )
@@ -612,9 +665,8 @@ def _verify_attempt_index(snapshot: FixtureCurrentExecutionSnapshot) -> None:
             or not isinstance(binding.receipt, CheckReceipt)
             for binding in snapshot.bindings
         )
-        or tuple(
-            binding.receipt.attempt_id for binding in snapshot.bindings
-        ) != snapshot.attempt_ids
+        or tuple(binding.receipt.attempt_id for binding in snapshot.bindings)
+        != snapshot.attempt_ids
         or snapshot.attempt_set_digest != _attempt_set_digest(snapshot.attempt_ids)
     ):
         raise CheckReceiptVerificationError(
@@ -666,7 +718,10 @@ def _verify_cumulative_checks(
             raise CheckReceiptVerificationError("Unexpected or duplicate check attempt")
         attempts.add(receipt.attempt_id)
         verify_check_receipt(
-            store, workspace, receipt, check,
+            store,
+            workspace,
+            receipt,
+            check,
             candidate_digest=candidate_digest,
             evaluation_id=evaluation_id,
             environment_identity=binding.environment_identity,
@@ -723,9 +778,8 @@ class CheckExecutionPolicy:
             raise CheckPolicyError("Check timeout must be a positive number")
         if not isinstance(self.allow_unqualified_fixture, bool):
             raise CheckPolicyError("Fixture policy flag must be boolean")
-        if (
-            not isinstance(self.protected_credential_paths, tuple)
-            or any(not isinstance(path, Path) for path in self.protected_credential_paths)
+        if not isinstance(self.protected_credential_paths, tuple) or any(
+            not isinstance(path, Path) for path in self.protected_credential_paths
         ):
             raise CheckPolicyError(
                 "Protected credential paths must be a tuple of pathlib.Path values"
@@ -865,10 +919,18 @@ def verify_check_receipt(
         raise CheckReceiptVerificationError(
             "Product receipt verification requires the IP-04 trusted qualification authority"
         )
-    if any(
-        not isinstance(value, str) or not _DIGEST_RE.fullmatch(value)
-        for value in (candidate_digest, environment_identity, executed_command_digest)
-    ) or not isinstance(evaluation_id, str) or not evaluation_id.strip():
+    if (
+        any(
+            not isinstance(value, str) or not _DIGEST_RE.fullmatch(value)
+            for value in (
+                candidate_digest,
+                environment_identity,
+                executed_command_digest,
+            )
+        )
+        or not isinstance(evaluation_id, str)
+        or not evaluation_id.strip()
+    ):
         raise CheckReceiptVerificationError("Invalid expected receipt bindings")
     if (
         receipt.check_id != check.check_id
@@ -899,9 +961,10 @@ def verify_check_receipt(
         if _json_bytes(document) != _json_bytes(expected):
             raise CheckReceiptVerificationError("Receipt summary differs from artifact")
         marker = _attempt_marker(receipt.attempt_id)
-        if receipt.attempt_marker_digest != _digest(marker) or store.read(
-            receipt.attempt_marker_digest
-        ) != marker:
+        if (
+            receipt.attempt_marker_digest != _digest(marker)
+            or store.read(receipt.attempt_marker_digest) != marker
+        ):
             raise CheckReceiptVerificationError("Invalid attempt marker")
         stdout = store.read(receipt.stdout_digest)
         stderr = store.read(receipt.stderr_digest)
@@ -964,11 +1027,21 @@ def verify_check_receipt(
                 output_integrity=receipt.output_integrity,
                 product_qualified=receipt.product_qualified,
                 dispatch_error=receipt.error_type,
-            ) != "passed"
+            )
+            != "passed"
             or receipt.reconciliation_path is not None
         ):
-            raise CheckReceiptVerificationError("Receipt does not establish a passing check")
-    except (OSError, ValueError, TypeError, KeyError, RecursionError, CheckExecutionError) as error:
+            raise CheckReceiptVerificationError(
+                "Receipt does not establish a passing check"
+            )
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        RecursionError,
+        CheckExecutionError,
+    ) as error:
         raise CheckReceiptVerificationError(
             "Receipt evidence is unavailable or invalid"
         ) from error
@@ -1009,13 +1082,10 @@ def _validate_receipt_summary(receipt: CheckReceipt) -> None:
             not isinstance(value, str) or not value or "\x00" in value
         ):
             raise CheckReceiptVerificationError(f"Invalid receipt field: {name}")
-    if (
-        receipt.supervisor_qualification_digest is not None
-        and not _DIGEST_RE.fullmatch(receipt.supervisor_qualification_digest)
+    if receipt.supervisor_qualification_digest is not None and not _DIGEST_RE.fullmatch(
+        receipt.supervisor_qualification_digest
     ):
-        raise CheckReceiptVerificationError(
-            "Invalid supervisor qualification digest"
-        )
+        raise CheckReceiptVerificationError("Invalid supervisor qualification digest")
     if (
         not isinstance(receipt.environment_keys, tuple)
         or any(not isinstance(key, str) or not key for key in receipt.environment_keys)
@@ -1065,7 +1135,9 @@ def _validate_receipt_summary(receipt: CheckReceipt) -> None:
                 f"Invalid receipt timestamp: {name}"
             ) from error
         if canonical != value:
-            raise CheckReceiptVerificationError(f"Non-canonical receipt timestamp: {name}")
+            raise CheckReceiptVerificationError(
+                f"Non-canonical receipt timestamp: {name}"
+            )
         try:
             parsed_timestamps[name] = datetime.fromisoformat(value)
         except (ValueError, OverflowError) as error:
@@ -1084,7 +1156,9 @@ def _validate_receipt_summary(receipt: CheckReceipt) -> None:
         or receipt.error_type is not None
         or receipt.reconciliation_path is not None
     ):
-        raise CheckReceiptVerificationError("Passing receipt has inconsistent status fields")
+        raise CheckReceiptVerificationError(
+            "Passing receipt has inconsistent status fields"
+        )
 
 
 def _digest(data: bytes) -> str:
@@ -1218,7 +1292,9 @@ def _validate_declared_outputs(outputs: tuple[str, ...]) -> None:
         previous = output
     for output in output_paths:
         parts = output.split("/")
-        if any("/".join(parts[:index]) in output_paths for index in range(1, len(parts))):
+        if any(
+            "/".join(parts[:index]) in output_paths for index in range(1, len(parts))
+        ):
             raise CheckPolicyError(
                 "A declared output file cannot also be a parent directory"
             )
@@ -1250,8 +1326,7 @@ def _credential_roots(policy: CheckExecutionPolicy) -> tuple[Path, ...]:
     )
     paths = [home / name for name in known]
     paths.extend(
-        _canonical_credential_path(path)
-        for path in policy.protected_credential_paths
+        _canonical_credential_path(path) for path in policy.protected_credential_paths
     )
     try:
         return tuple(path.resolve(strict=False) for path in paths)
@@ -1264,7 +1339,14 @@ def _private_scratch_root(
     store: ArtifactStore,
     workspace: ManagedWorkspace,
 ) -> Path:
-    """Verify scratch ownership and separation from protected inputs."""
+    """Verify a private scratch root and its trusted ancestor chain.
+
+    The root must be owned by the current account and inaccessible to group
+    and other users. Ancestors that are not writable by group or other users
+    are safe regardless of their displayed UID. A shared writable ancestor
+    must have the sticky bit, which protects entries even when UID mapping
+    displays its owner as ``nobody``; a writable non-sticky ancestor is rejected.
+    """
     root = policy.scratch_root
     try:
         canonical = root.resolve(strict=True)
@@ -1275,6 +1357,19 @@ def _private_scratch_root(
         raise CheckPolicyError("Scratch root must be a canonical directory")
     if metadata.st_uid != os.geteuid() or metadata.st_mode & 0o077:
         raise CheckPolicyError("Scratch root must be private to the current user")
+    for ancestor in canonical.parents:
+        try:
+            ancestor_metadata = ancestor.stat(follow_symlinks=False)
+        except OSError as error:
+            raise CheckPolicyError("Scratch ancestor is unavailable") from error
+        writable_to_others = ancestor_metadata.st_mode & 0o022
+        protected_sticky_directory = bool(ancestor_metadata.st_mode & stat.S_ISVTX)
+        if not stat.S_ISDIR(ancestor_metadata.st_mode) or (
+            writable_to_others and not protected_sticky_directory
+        ):
+            raise CheckPolicyError(
+                "Scratch ancestors must be trusted and not writable by others"
+            )
 
     protected = [Path(store._directory).resolve(strict=True)]
     protected.extend(
@@ -1307,9 +1402,7 @@ def _host_identity() -> str:
             "Cannot verify host identity for supervisor qualification"
         ) from error
     if not machine_id:
-        raise CheckSupervisorQualificationError(
-            "Host machine identity is unavailable"
-        )
+        raise CheckSupervisorQualificationError("Host machine identity is unavailable")
     return _digest(
         _json_bytes(
             {
@@ -1449,9 +1542,8 @@ def _check_supervisor(
             "Stored supervisor qualification does not match this dispatch"
         )
     for evidence_digest in evidence_digests:
-        if (
-            not isinstance(evidence_digest, str)
-            or not _DIGEST_RE.fullmatch(evidence_digest)
+        if not isinstance(evidence_digest, str) or not _DIGEST_RE.fullmatch(
+            evidence_digest
         ):
             raise CheckSupervisorQualificationError(
                 "Stored qualification has an invalid evidence digest"
@@ -1761,10 +1853,9 @@ def _capture_declared_outputs(
             current_path = path.lstat()
         finally:
             os.close(descriptor)
-        if (
-            _view_metadata(before) != _view_metadata(after)
-            or _view_metadata(before) != _view_metadata(current_path)
-        ):
+        if _view_metadata(before) != _view_metadata(after) or _view_metadata(
+            before
+        ) != _view_metadata(current_path):
             return False, None
         content = b"".join(chunks)
         entries.append(
@@ -1784,10 +1875,9 @@ def _capture_declared_outputs(
         ):
             return False, None
     root_after = output_directory.lstat()
-    if (
-        not stat.S_ISDIR(root_after.st_mode)
-        or _view_metadata(root_before) != _view_metadata(root_after)
-    ):
+    if not stat.S_ISDIR(root_after.st_mode) or _view_metadata(
+        root_before
+    ) != _view_metadata(root_after):
         return False, None
     manifest = {
         "format": _OUTPUT_FORMAT,
@@ -1861,10 +1951,7 @@ def _classify(
         or environment_integrity is not True
         or output_integrity is not True
         or not observation.native_evidence
-        or (
-            product_qualified
-            and not _has_valid_process_identity(observation)
-        )
+        or (product_qualified and not _has_valid_process_identity(observation))
     ):
         return "uncertain"
     if observation.return_code != 0:
@@ -1977,14 +2064,15 @@ def _validate_supervisor_observation(
     ):
         raise CheckExecutionError("Supervisor returned malformed observations")
     if (
-        result.process_id is not None
-        and not _valid_process_id(result.process_id)
-    ) or (
-        result.process_group_id is not None
-        and not _valid_process_id(result.process_group_id)
-    ) or (
-        result.process_start_identity is not None
-        and not _valid_process_start_identity(result.process_start_identity)
+        (result.process_id is not None and not _valid_process_id(result.process_id))
+        or (
+            result.process_group_id is not None
+            and not _valid_process_id(result.process_group_id)
+        )
+        or (
+            result.process_start_identity is not None
+            and not _valid_process_start_identity(result.process_start_identity)
+        )
     ):
         raise CheckExecutionError("Supervisor returned malformed process identity")
     if require_process_identity and not _has_valid_process_identity(result):
@@ -2121,9 +2209,7 @@ def execute_check(
             environment,
         )
         if not _verify_executable_identity(executable_identity):
-            raise CheckPolicyError(
-                "Check executable changed after fingerprinting"
-            )
+            raise CheckPolicyError("Check executable changed after fingerprinting")
         environment_identity = _environment_identity(
             environment,
             executable_identity,
@@ -2178,9 +2264,7 @@ def execute_check(
                 # uncertain instead of retrying or treating it as test output.
                 dispatch_error = "Supervisor dispatch or observation failed"
                 error_type = type(error).__name__
-            environment_integrity = _verify_executable_identity(
-                executable_identity
-            )
+            environment_integrity = _verify_executable_identity(executable_identity)
             if not environment_integrity:
                 dispatch_error = "Check executable changed during dispatch"
                 error_type = "CheckExecutableChanged"

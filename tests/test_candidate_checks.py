@@ -8,8 +8,10 @@ from unittest.mock import patch
 
 from peach.artifacts import ArtifactIntegrityError
 from peach.checks import (
+    CheckExecutionPolicy,
     CheckDefinition,
     CheckContractConfirmationError,
+    CheckPolicyError,
     CheckContractSource,
     CheckReceiptVerificationError,
     CheckReceiptBinding,
@@ -27,6 +29,7 @@ from peach.checks import (
     load_check_contracts,
     verify_check_receipt,
     verify_fixture_cumulative_checks,
+    _private_scratch_root,
 )
 from peach.plan import (
     PlanReconciliationRequired,
@@ -43,6 +46,23 @@ class CandidateReceiptVerificationTests(unittest.TestCase):
     setUp = receipt_fixtures.CheckReceiptTests.setUp
     _check = receipt_fixtures.CheckReceiptTests._check
 
+    def test_scratch_root_rejects_an_untrusted_writable_ancestor(self) -> None:
+        """A private child cannot compensate for a writable parent path."""
+
+        metadata = self.directory.stat()
+        self.directory.chmod(0o777)
+        try:
+            with self.assertRaisesRegex(
+                CheckPolicyError, "Scratch ancestors must be trusted"
+            ):
+                _private_scratch_root(
+                    CheckExecutionPolicy(scratch_root=self.scratch),
+                    self.artifacts,
+                    self.workspace,
+                )
+        finally:
+            self.directory.chmod(metadata.st_mode & 0o777)
+
     def test_fixture_authority_integration(self) -> None:
         """Combine source-approved contracts, history and observed executions."""
         path = self.directory / "integration-plan.md"
@@ -51,11 +71,17 @@ class CandidateReceiptVerificationTests(unittest.TestCase):
             "| Execution step | Depends on | Checks |\n"
             "| --- | --- | --- |\n"
             "| PLAN-1 | None | `old` |\n"
-            "| PLAN-2 | PLAN-1 | `new` |\n", encoding="utf-8",
+            "| PLAN-2 | PLAN-1 | `new` |\n",
+            encoding="utf-8",
         )
         source = path.read_text(encoding="utf-8")
-        plan = confirm_plan(source, map_plan(source), self.artifacts,
-                            confirmed_by="owner:test", source_path=path)
+        plan = confirm_plan(
+            source,
+            map_plan(source),
+            self.artifacts,
+            confirmed_by="owner:test",
+            source_path=path,
+        )
         first, second = plan.mapping.dispatchable_items
         state = self.directory / "old-test-state"
         state.write_text("fail", encoding="utf-8")
@@ -68,7 +94,8 @@ class CandidateReceiptVerificationTests(unittest.TestCase):
 
         def definition(script):
             return CheckDefinition(
-                check_id="fixture.check", command=(sys.executable, "-c", script),
+                check_id="fixture.check",
+                command=(sys.executable, "-c", script),
                 success_pattern=r"TESTS=[1-9][0-9]* passed",
                 skipped_pattern=r"SKIPPED=[1-9][0-9]*",
             )
@@ -79,8 +106,9 @@ class CandidateReceiptVerificationTests(unittest.TestCase):
             CheckContractSource(first.id, first.checks[0], new),
             CheckContractSource(second.id, second.checks[0], new),
         )
-        digest = confirm_check_contracts(self.artifacts, plan.artifact_digest,
-                                         contracts, confirmed_by="owner:test")
+        digest = confirm_check_contracts(
+            self.artifacts, plan.artifact_digest, contracts, confirmed_by="owner:test"
+        )
 
         def observed(script, attempt):
             # Capture dispatch inputs separately from the resulting receipt.
@@ -110,27 +138,38 @@ class CandidateReceiptVerificationTests(unittest.TestCase):
             def snapshot(self):
                 return self.value
 
-        history = Authority(FixtureAcceptedHistorySnapshot(
-            plan.artifact_digest, second.id, (first.id,)
-        ))
-        execution = Authority(FixtureCurrentExecutionSnapshot(
-            plan.artifact_digest, self.seal.digest, "evaluation-1",
-            (failed, old_pass, passed),
-            (
-                failed.receipt.attempt_id,
-                old_pass.receipt.attempt_id,
-                passed.receipt.attempt_id,
-            ),
-            _attempt_set_digest((
-                failed.receipt.attempt_id, old_pass.receipt.attempt_id,
-                passed.receipt.attempt_id,
-            )),
-            True,
-        ))
+        history = Authority(
+            FixtureAcceptedHistorySnapshot(plan.artifact_digest, second.id, (first.id,))
+        )
+        execution = Authority(
+            FixtureCurrentExecutionSnapshot(
+                plan.artifact_digest,
+                self.seal.digest,
+                "evaluation-1",
+                (failed, old_pass, passed),
+                (
+                    failed.receipt.attempt_id,
+                    old_pass.receipt.attempt_id,
+                    passed.receipt.attempt_id,
+                ),
+                _attempt_set_digest(
+                    (
+                        failed.receipt.attempt_id,
+                        old_pass.receipt.attempt_id,
+                        passed.receipt.attempt_id,
+                    )
+                ),
+                True,
+            )
+        )
 
         def verify():
             return verify_fixture_cumulative_checks(
-                self.artifacts, self.workspace, digest, history, execution,
+                self.artifacts,
+                self.workspace,
+                digest,
+                history,
+                execution,
             )
 
         with self.assertRaises(CheckReceiptVerificationError):
@@ -140,7 +179,8 @@ class CandidateReceiptVerificationTests(unittest.TestCase):
             verify()  # The complete-attempt index exposes the omitted failure.
         current_ids = (passed.receipt.attempt_id,)
         execution.value = replace(
-            execution.value, bindings=(passed,),
+            execution.value,
+            bindings=(passed,),
             attempt_ids=current_ids,
             attempt_set_digest=_attempt_set_digest(current_ids),
         )
@@ -160,8 +200,11 @@ class CandidateReceiptVerificationTests(unittest.TestCase):
         self.assertEqual(evidence.required_checks[1].sources, contracts[1:])
         with self.assertRaises(TypeError):
             FixtureCumulativeEvidence(
-                plan.artifact_digest, self.seal.digest, "evaluation-1",
-                _attempt_set_digest(current_ids), evidence.required_checks,
+                plan.artifact_digest,
+                self.seal.digest,
+                "evaluation-1",
+                _attempt_set_digest(current_ids),
+                evidence.required_checks,
                 _seal=None,
             )
         for invalid_history in (
@@ -172,8 +215,9 @@ class CandidateReceiptVerificationTests(unittest.TestCase):
         ):
             previous = history.value
             history.value = invalid_history
-            with self.subTest(history=invalid_history), self.assertRaises(
-                CheckReceiptVerificationError
+            with (
+                self.subTest(history=invalid_history),
+                self.assertRaises(CheckReceiptVerificationError),
             ):
                 verify()
             history.value = previous
@@ -192,32 +236,42 @@ class CandidateReceiptVerificationTests(unittest.TestCase):
                 execution.value,
                 bindings=(replace(passed, executed_command_digest="0" * 64),),
             ),
-            replace(execution.value, bindings=(replace(
-                passed, receipt=replace(passed.receipt, outcome="failed")
-            ),)),
+            replace(
+                execution.value,
+                bindings=(
+                    replace(passed, receipt=replace(passed.receipt, outcome="failed")),
+                ),
+            ),
             replace(execution.value, bindings=(passed, passed)),
         ):
             previous = execution.value
             execution.value = invalid_execution
-            with self.subTest(execution=invalid_execution), self.assertRaises(
-                CheckReceiptVerificationError
+            with (
+                self.subTest(execution=invalid_execution),
+                self.assertRaises(CheckReceiptVerificationError),
             ):
                 verify()
             execution.value = previous
+
         class UnavailableAuthority:
             def snapshot(self):
                 raise OSError("fixture authority unavailable")
 
         with self.assertRaises(CheckReceiptVerificationError):
             verify_fixture_cumulative_checks(
-                self.artifacts, self.workspace, digest, UnavailableAuthority(),
+                self.artifacts,
+                self.workspace,
+                digest,
+                UnavailableAuthority(),
                 execution,
             )
         history.value = replace(history.value, accepted_steps=(first.id,))
         # Literal equivalence keeps both source references when both steps use it.
         shared_contracts = (contracts[1], contracts[2])
         shared_digest = confirm_check_contracts(
-            self.artifacts, plan.artifact_digest, shared_contracts,
+            self.artifacts,
+            plan.artifact_digest,
+            shared_contracts,
             confirmed_by="owner:test",
         )
         execution.value = replace(
@@ -227,7 +281,11 @@ class CandidateReceiptVerificationTests(unittest.TestCase):
             attempt_set_digest=_attempt_set_digest((passed.receipt.attempt_id,)),
         )
         evidence = verify_fixture_cumulative_checks(
-            self.artifacts, self.workspace, shared_digest, history, execution,
+            self.artifacts,
+            self.workspace,
+            shared_digest,
+            history,
+            execution,
         )
         self.assertEqual(evidence.required_checks[0].sources, shared_contracts)
 
@@ -238,8 +296,11 @@ class CandidateReceiptVerificationTests(unittest.TestCase):
 
         with self.assertRaises(PlanReconciliationRequired) as drift:
             verify_fixture_cumulative_checks(
-                self.artifacts, self.workspace, shared_digest,
-                DriftingHistory(history.value), execution,
+                self.artifacts,
+                self.workspace,
+                shared_digest,
+                DriftingHistory(history.value),
+                execution,
             )
         self.assertEqual(drift.exception.preview.status, "substantive")
         self.assertIn(first.id, drift.exception.preview.affected_item_ids)
@@ -264,7 +325,8 @@ class CandidateReceiptVerificationTests(unittest.TestCase):
 
         def definition(script: str) -> CheckDefinition:
             return CheckDefinition(
-                check_id="fixture.check", command=(sys.executable, "-c", script),
+                check_id="fixture.check",
+                command=(sys.executable, "-c", script),
                 success_pattern=r"TESTS=[1-9][0-9]* passed",
                 skipped_pattern=r"SKIPPED=[1-9][0-9]*",
             )
@@ -303,9 +365,7 @@ class CandidateReceiptVerificationTests(unittest.TestCase):
             three_contracts, three_mapping, third.id, (first.id, second.id)
         )
         selected_source_steps = {
-            source.step_id
-            for entry in selected_prefix
-            for source in entry.sources
+            source.step_id for entry in selected_prefix for source in entry.sources
         }
         self.assertEqual(selected_source_steps, {first.id, second.id, third.id})
         failed = self._check(failure_script, attempt_id="old-failed")
@@ -318,22 +378,38 @@ class CandidateReceiptVerificationTests(unittest.TestCase):
 
         with self.assertRaises(CheckReceiptVerificationError):
             _verify_cumulative_checks(
-                self.artifacts, self.workspace, required, (binding(failed), binding(passed)),
-                candidate_digest=self.seal.digest, evaluation_id="evaluation-1",
+                self.artifacts,
+                self.workspace,
+                required,
+                (binding(failed), binding(passed)),
+                candidate_digest=self.seal.digest,
+                evaluation_id="evaluation-1",
             )
         with self.assertRaises(CheckReceiptVerificationError):
             _verify_cumulative_checks(
-                self.artifacts, self.workspace, required, (binding(passed),),
-                candidate_digest=self.seal.digest, evaluation_id="evaluation-1",
+                self.artifacts,
+                self.workspace,
+                required,
+                (binding(passed),),
+                candidate_digest=self.seal.digest,
+                evaluation_id="evaluation-1",
             )
         with self.assertRaises(CheckReceiptVerificationError):
             _verify_cumulative_checks(
-                self.artifacts, self.workspace, (required[1],), (binding(passed),),
-                candidate_digest=self.seal.digest, evaluation_id="old-evaluation",
+                self.artifacts,
+                self.workspace,
+                (required[1],),
+                (binding(passed),),
+                candidate_digest=self.seal.digest,
+                evaluation_id="old-evaluation",
             )
         _verify_cumulative_checks(
-            self.artifacts, self.workspace, (required[1],), (binding(passed),),
-            candidate_digest=self.seal.digest, evaluation_id="evaluation-1",
+            self.artifacts,
+            self.workspace,
+            (required[1],),
+            (binding(passed),),
+            candidate_digest=self.seal.digest,
+            evaluation_id="evaluation-1",
         )
 
     def test_owner_confirmed_check_contracts_preserve_sources(self) -> None:
@@ -349,11 +425,15 @@ class CandidateReceiptVerificationTests(unittest.TestCase):
         )
         source = source_path.read_text(encoding="utf-8")
         plan = confirm_plan(
-            source, map_plan(source), self.artifacts,
-            confirmed_by="owner:test", source_path=source_path,
+            source,
+            map_plan(source),
+            self.artifacts,
+            confirmed_by="owner:test",
+            source_path=source_path,
         )
         definition = CheckDefinition(
-            check_id="shared", command=(sys.executable, "-m", "unittest"),
+            check_id="shared",
+            command=(sys.executable, "-m", "unittest"),
             success_pattern="OK",
         )
         contracts = tuple(
@@ -368,7 +448,9 @@ class CandidateReceiptVerificationTests(unittest.TestCase):
         self.assertEqual(reopened, contracts)
         with self.assertRaises(CheckContractConfirmationError):
             confirm_check_contracts(
-                self.artifacts, plan.artifact_digest, contracts,
+                self.artifacts,
+                plan.artifact_digest,
+                contracts,
                 confirmed_by="owner:other",
             )
         forged = json.loads(self.artifacts.read(digest))
@@ -380,12 +462,15 @@ class CandidateReceiptVerificationTests(unittest.TestCase):
             load_check_contracts(self.artifacts, forged_digest)
         with self.assertRaises(CheckContractConfirmationError):
             confirm_check_contracts(
-                self.artifacts, plan.artifact_digest, contracts[:1],
+                self.artifacts,
+                plan.artifact_digest,
+                contracts[:1],
                 confirmed_by="owner:test",
             )
         with self.assertRaises(CheckContractConfirmationError):
             confirm_check_contracts(
-                self.artifacts, plan.artifact_digest,
+                self.artifacts,
+                plan.artifact_digest,
                 (replace(contracts[0], step_id="missing"), *contracts[1:]),
                 confirmed_by="owner:test",
             )
@@ -393,20 +478,29 @@ class CandidateReceiptVerificationTests(unittest.TestCase):
         invalid_span = replace(first.source.source_span, start_line=True)
         with self.assertRaises(CheckContractConfirmationError):
             confirm_check_contracts(
-                self.artifacts, plan.artifact_digest,
-                (replace(first, source=replace(first.source, source_span=invalid_span)),
-                 *contracts[1:]),
+                self.artifacts,
+                plan.artifact_digest,
+                (
+                    replace(
+                        first, source=replace(first.source, source_span=invalid_span)
+                    ),
+                    *contracts[1:],
+                ),
                 confirmed_by="owner:test",
             )
         source_path.write_bytes(source.replace("\n", "\r\n").encode("utf-8"))
         carried = load_confirmed_plan(self.artifacts, plan.artifact_digest)
         self.assertNotEqual(carried.artifact_digest, plan.artifact_digest)
         self.assertEqual(carried.execution_revision, plan.execution_revision)
-        with self.assertRaises(CheckContractConfirmationError):
-            load_check_contracts(self.artifacts, digest)
+        self.assertEqual(
+            load_check_contracts(self.artifacts, digest),
+            (plan.artifact_digest, contracts),
+        )
         with self.assertRaises(CheckContractConfirmationError):
             confirm_check_contracts(
-                self.artifacts, carried.artifact_digest, contracts,
+                self.artifacts,
+                carried.artifact_digest,
+                contracts,
                 confirmed_by="owner:test",
             )
         carried_contracts = tuple(
@@ -414,7 +508,9 @@ class CandidateReceiptVerificationTests(unittest.TestCase):
             for item in carried.mapping.dispatchable_items
         )
         carried_digest = confirm_check_contracts(
-            self.artifacts, carried.artifact_digest, carried_contracts,
+            self.artifacts,
+            carried.artifact_digest,
+            carried_contracts,
             confirmed_by="owner:test",
         )
         self.assertEqual(
@@ -423,46 +519,68 @@ class CandidateReceiptVerificationTests(unittest.TestCase):
         )
         source_path.unlink()
         with self.assertRaises(PlanReconciliationRequired):
-            load_check_contracts(self.artifacts, carried_digest)
+            load_confirmed_plan(self.artifacts, carried.artifact_digest)
+        self.assertEqual(
+            load_check_contracts(self.artifacts, carried_digest),
+            (carried.artifact_digest, carried_contracts),
+        )
 
     def test_current_passing_receipt_and_mismatched_bindings(self) -> None:
         script = "print('TESTS=1 passed')"
         receipt = self._check(script)
         check = CheckDefinition(
-            check_id="fixture.check", command=(sys.executable, "-c", script),
+            check_id="fixture.check",
+            command=(sys.executable, "-c", script),
             success_pattern=r"TESTS=[1-9][0-9]* passed",
             skipped_pattern=r"SKIPPED=[1-9][0-9]*",
         )
         bindings = dict(
-            candidate_digest=self.seal.digest, evaluation_id="evaluation-1",
+            candidate_digest=self.seal.digest,
+            evaluation_id="evaluation-1",
             environment_identity=receipt.environment_identity,
             executed_command_digest=receipt.executed_command_digest,
         )
         verify_check_receipt(self.artifacts, self.workspace, receipt, check, **bindings)
         for key, value in (
-            ("candidate_digest", "0" * 64), ("evaluation_id", "old"),
+            ("candidate_digest", "0" * 64),
+            ("evaluation_id", "old"),
             ("environment_identity", "0" * 64),
             ("executed_command_digest", "0" * 64),
         ):
-            with self.subTest(binding=key), self.assertRaises(CheckReceiptVerificationError):
+            with (
+                self.subTest(binding=key),
+                self.assertRaises(CheckReceiptVerificationError),
+            ):
                 verify_check_receipt(
-                    self.artifacts, self.workspace, receipt, check,
+                    self.artifacts,
+                    self.workspace,
+                    receipt,
+                    check,
                     **(bindings | {key: value}),
                 )
         with self.assertRaises(CheckReceiptVerificationError):
             verify_check_receipt(
-                self.artifacts, self.workspace,
-                replace(receipt, product_qualified=True), check, **bindings,
+                self.artifacts,
+                self.workspace,
+                replace(receipt, product_qualified=True),
+                check,
+                **bindings,
             )
         with self.assertRaises(CheckReceiptVerificationError):
             verify_check_receipt(
-                self.artifacts, self.workspace,
-                replace(receipt, exit_code=0.0), check, **bindings,
+                self.artifacts,
+                self.workspace,
+                replace(receipt, exit_code=0.0),
+                check,
+                **bindings,
             )
         with self.assertRaises(CheckReceiptVerificationError):
             verify_check_receipt(
-                self.artifacts, self.workspace,
-                replace(receipt, started_at="not a timestamp"), check, **bindings,
+                self.artifacts,
+                self.workspace,
+                replace(receipt, started_at="not a timestamp"),
+                check,
+                **bindings,
             )
         with self.assertRaises(CheckReceiptVerificationError):
             verify_check_receipt(
@@ -478,18 +596,22 @@ class CandidateReceiptVerificationTests(unittest.TestCase):
             )
         with self.assertRaises(CheckReceiptVerificationError):
             verify_check_receipt(
-                self.artifacts, self.workspace,
+                self.artifacts,
+                self.workspace,
                 replace(
                     receipt,
                     started_at="0001-01-01T00:00:00+23:59",
                 ),
-                check, **bindings,
+                check,
+                **bindings,
             )
         with self.assertRaises(CheckReceiptVerificationError):
             verify_check_receipt(
-                self.artifacts, self.workspace,
+                self.artifacts,
+                self.workspace,
                 replace(receipt, supervisor_qualification_digest="not-a-digest"),
-                check, **bindings,
+                check,
+                **bindings,
             )
         malformed_document = json.loads(self.artifacts.read(receipt.digest))
         del malformed_document["process_start_identity"]
@@ -500,18 +622,27 @@ class CandidateReceiptVerificationTests(unittest.TestCase):
         )
         with self.assertRaises(CheckReceiptVerificationError):
             verify_check_receipt(
-                self.artifacts, self.workspace,
-                replace(receipt, digest=malformed_digest), check, **bindings,
+                self.artifacts,
+                self.workspace,
+                replace(receipt, digest=malformed_digest),
+                check,
+                **bindings,
             )
         with self.assertRaises(CheckReceiptVerificationError):
             verify_check_receipt(
-                self.artifacts, self.workspace,
-                replace(receipt, stdout_digest="0" * 64), check, **bindings,
+                self.artifacts,
+                self.workspace,
+                replace(receipt, stdout_digest="0" * 64),
+                check,
+                **bindings,
             )
         with self.assertRaises(CheckReceiptVerificationError):
             verify_check_receipt(
-                self.artifacts, self.workspace, receipt,
-                replace(check, success_pattern="different"), **bindings,
+                self.artifacts,
+                self.workspace,
+                receipt,
+                replace(check, success_pattern="different"),
+                **bindings,
             )
         original_read = self.artifacts.read
 
@@ -524,10 +655,16 @@ class CandidateReceiptVerificationTests(unittest.TestCase):
         with patch.object(self.artifacts, "read", side_effect=read_with_tampering):
             with self.assertRaises(CheckReceiptVerificationError):
                 verify_check_receipt(
-                    self.artifacts, self.workspace, receipt, check, **bindings,
+                    self.artifacts,
+                    self.workspace,
+                    receipt,
+                    check,
+                    **bindings,
                 )
 
-    def test_receipt_json_rejects_duplicate_keys_and_nonstandard_constants(self) -> None:
+    def test_receipt_json_rejects_duplicate_keys_and_nonstandard_constants(
+        self,
+    ) -> None:
         """JSON parsing must not discard conflicting keys or accept NaN."""
         receipt = self._check("print('TESTS=1 passed')")
         check = CheckDefinition(
@@ -551,8 +688,11 @@ class CandidateReceiptVerificationTests(unittest.TestCase):
         duplicate_digest = self.artifacts.publish(duplicate)
         with self.assertRaises(CheckReceiptVerificationError):
             verify_check_receipt(
-                self.artifacts, self.workspace,
-                replace(receipt, digest=duplicate_digest), check, **bindings,
+                self.artifacts,
+                self.workspace,
+                replace(receipt, digest=duplicate_digest),
+                check,
+                **bindings,
             )
         with self.assertRaises(ValueError):
             _strict_json_loads(b'{"value":NaN}')
@@ -567,8 +707,11 @@ class CandidateReceiptVerificationTests(unittest.TestCase):
                 digest = self.artifacts.publish(encoded)
                 with self.assertRaises(CheckReceiptVerificationError):
                     verify_check_receipt(
-                        self.artifacts, self.workspace,
-                        replace(receipt, digest=digest), check, **bindings,
+                        self.artifacts,
+                        self.workspace,
+                        replace(receipt, digest=digest),
+                        check,
+                        **bindings,
                     )
 
     def test_output_manifest_rejects_extra_top_level_and_entry_fields(self) -> None:
@@ -645,27 +788,42 @@ class CandidateReceiptVerificationTests(unittest.TestCase):
                 )
                 with self.assertRaises(CheckReceiptVerificationError):
                     verify_check_receipt(
-                        self.artifacts, self.workspace,
-                        replace(receipt, digest=digest, output_manifest_digest=manifest_digest),
-                        check, **bindings,
+                        self.artifacts,
+                        self.workspace,
+                        replace(
+                            receipt,
+                            digest=digest,
+                            output_manifest_digest=manifest_digest,
+                        ),
+                        check,
+                        **bindings,
                     )
 
     def test_failed_and_skipped_receipts_are_blocked(self) -> None:
-        for index, script in enumerate((
-            "raise SystemExit(1)", "print('TESTS=1 passed SKIPPED=1')",
-            "print('Ran 0 tests')", "print('unknown')",
-        )):
+        for index, script in enumerate(
+            (
+                "raise SystemExit(1)",
+                "print('TESTS=1 passed SKIPPED=1')",
+                "print('Ran 0 tests')",
+                "print('unknown')",
+            )
+        ):
             with self.subTest(script=script):
                 receipt = self._check(script, attempt_id=f"attempt-{index}")
                 check = CheckDefinition(
-                    check_id="fixture.check", command=(sys.executable, "-c", script),
+                    check_id="fixture.check",
+                    command=(sys.executable, "-c", script),
                     success_pattern=r"TESTS=[1-9][0-9]* passed",
                     skipped_pattern=r"SKIPPED=[1-9][0-9]*",
                 )
                 with self.assertRaises(CheckReceiptVerificationError):
                     verify_check_receipt(
-                        self.artifacts, self.workspace, receipt, check,
-                        candidate_digest=self.seal.digest, evaluation_id="evaluation-1",
+                        self.artifacts,
+                        self.workspace,
+                        receipt,
+                        check,
+                        candidate_digest=self.seal.digest,
+                        evaluation_id="evaluation-1",
                         environment_identity=receipt.environment_identity,
                         executed_command_digest=receipt.executed_command_digest,
                     )

@@ -4,7 +4,7 @@
 
 ## 1. 执行摘要
 
-**原始设计阶段的 V-01、V-05、V-06 结果在各自记录范围内为 PASS；系统设计就绪状态曾待独立复评。** V-01 的旧 PASS 仅对应 2026-12-03 的 Codex 和 Copilot 合成请求。2026-12-08 的 IP-05E 当前 CLI 适用性是单独的资格判断：独立复审已对受监督 synthetic subscription pilot 判定 **PASS**；Copilot session 未提供 provider account ID、也没有 provider invoice，故 Owner Review 仍须明确接受该证据边界。独立需求审查的质量结论为 **PASS**，Owner 已通过 A-03 正式批准整稿。[独立需求审查 §§13–16](REQUIREMENTS_INDEPENDENT_REVIEW.md#13-consolidated-actionable-findings) · [就绪评估](SYSTEM_DESIGN_READINESS.md)
+**原始设计阶段的 V-01、V-05、V-06 结果在各自记录范围内为 PASS；系统设计就绪状态曾待独立复评。** V-01 的旧 PASS 仅对应 2026-12-03 的 Codex 和 Copilot 合成请求。2026-12-08 的 IP-05E 当前 CLI 适用性是单独的资格判断：独立复审已对受监督 synthetic subscription pilot 判定 **PASS**。Copilot session 未提供 provider account ID，也没有 provider invoice；Owner 已明确接受此证据限制，但这不构成 provider 签名的账户或账单证明，也不扩大生产资格。[Owner Review](HUMAN_DECISIONS.md#2-待决项细节) 独立需求审查的质量结论为 **PASS**，Owner 已通过 A-03 正式批准整稿。[独立需求审查 §§13–16](REQUIREMENTS_INDEPENDENT_REVIEW.md#13-consolidated-actionable-findings) · [就绪评估](SYSTEM_DESIGN_READINESS.md)
 
 | Validation ID | Assumption | Success Criteria | Observed Result | Verdict | Evidence | Remaining Issues | Blocks System Design |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -1284,3 +1284,130 @@ authorized provider call count or model/account scope.
 The prior QEMU/VM exploration and rootless sandbox proposal are deferred for
 the bootstrap stage. They are not prerequisites to reproduce the owner's
 manual workflow and do not qualify the later hardening stage.
+
+### 2026-12-08 IP-06A review-protocol and independent-review status
+
+| Gate | Status and evidence |
+| --- | --- |
+| Implementation and self-review | Round 03 findings B1–B5 and round 04 recommendations N1–N2 are addressed in `peach/review.py` and `tests/test_review_protocol.py`: cross-round identity/attempt and evaluation lineage; structured disposition evidence bound to the originating review, finding, scope and reviewer attempt; immutable settled decisions; canonical UTC timestamp spelling; normalized artifact cleanup errors; and focused negative tests. |
+| Focused tests | `python3 -m unittest discover -s tests -p 'test_review_protocol.py' -v`: 28 passed. |
+| Adjacent artifact/state tests | `python3 -m unittest discover -s tests -p 'test_state_store.py' -v`: 20 passed. |
+| Additional lifecycle check | `python3 -m unittest discover -s tests -p 'test_raw_log_expiry.py' -v`: 83 passed in round 05. |
+| Static checks | Ruff on `peach/review.py` and `tests/test_review_protocol.py`, `compileall`, and `git diff --check` passed. |
+| Independent review | Round 03 returned **FAIL** with five blockers and two recommendations. Round 04 returned **PASS** for the preceding candidate and prompted fixes for those recommendations. Round 05 returned **PASS** for the current candidate after the fixes; it reported one minor non-blocking test-hardening recommendation. Its direct probes confirmed the behavior, and it independently passed 28 protocol tests, 20 state tests, 83 raw-log lifecycle tests, candidate status and diff checks. |
+| Review artifacts | Round 03: `.reviews/IP-06A/round_03_prompt.md`, `round_03_review.md`, `round_03_stderr.log`. Round 04: `.reviews/IP-06A/round_04_prompt.md`, `round_04_review.md`, `round_04_stderr.log`. Round 05: `.reviews/IP-06A/round_05_prompt.md`, `round_05_review.md`, `round_05_stderr.log`. Rounds 01/02 remain pre-session failures with empty reports and retained stderr. |
+| Step gate | **IP-06A PASS.** Continue to IP-06B sequentially under the Owner-authorized plan. The round 05 minor test-hardening recommendation remains non-blocking. |
+
+### 2026-12-09 IP-06B implementation candidate
+
+| Gate | Status and evidence |
+| --- | --- |
+| Implementation and self-review | Rounds 05–18 findings remain addressed across `peach/decisions.py`, `peach/state.py`, and related tests. Round 13 fixes require canonical stages at the public pause/resume APIs, bind live resume actors to the durable `run_started` runner, and apply the accepted-prefix/next-step invariant before recording a review. Review lineage now follows verified presentation-only plan records within one unchanged execution revision while retaining exact evaluation/candidate binding and finding disposition history. Round 14 fences review recording at commit, and round 15 restricts terminal events and makes recognized legacy terminal events replayable. Round 16 fixes require exactly one final, stage/version/actor-bound v1 terminal event with trustworthy time evidence, validate canonical non-future run-end timestamps during replay, and enforce exact pause-retry parameters. Round 17's four high findings are now addressed: automatic criteria require a registered authority and retained replayable attestation; public held checkpoints go through `mark_run_resumable()` and bind to `run_started`; end retries compare evidence exactly; and `run_ended.timestamp` equals canonical authoritative `ended_at`, checked in lifecycle validation and state-aware replay. Round 18's replay timestamp finding is addressed by validating every lifecycle event before replay for parseable, canonical UTC spelling and a non-future instant; regressions cover start, evaluation, review, rejection, acceptance, both held/active resume events, and migration-restored records. Legacy decision-v2 artifacts remain readable; automatic criteria without the new authority proof fail closed. Round 19 independently returned **PASS** with no blockers. Its style-only note reports five existing files in the broader IP-06B slice that Ruff 0.15.12 would reformat; the changed files pass targeted format checks. |
+| Human authority boundary | The Owner selected the current local OS account (observed UID 1000, `yu`) for Owner/operator identity and the protected local control endpoint design. IP-06B now blocks unregistered human responses and requires a registered authority to authenticate owner criteria, mandatory approvals, overrides, and rejections, retain an attestation, and revalidate it before commit and replay. No production human-response authority or protected endpoint is registered in this slice; test-only registration proves the guards only. Production human actions remain fail-closed pending the planned human-request adapter. This does not claim that UID authentication or a live endpoint is implemented. |
+| Focused tests | `PYTHONPATH=.:tests/fixtures/closed_loop_dummy_project python3 -m pytest -p no:cacheprovider -q tests/test_step_acceptance.py`: 89 passed. Regressions reject malformed and future timestamps on run-start, evaluation, review, acceptance and held/active resume events; a rejected event and v1-restored histories are also covered. Existing tests cover authority registration/revocation, foreign held actors, state/audit end-time mismatch, and legacy decision record reads. Transaction-path tests use isolated test-only authority registrations. |
+| Adjacent tests | `PYTHONPATH=.:tests/fixtures/closed_loop_dummy_project python3 -m pytest -p no:cacheprovider -q tests/test_review_protocol.py tests/test_candidate_seal.py tests/test_candidate_checks.py tests/test_state_store.py tests/test_plan.py tests/test_plan_mapping.py`: 134 passed. The full `test_raw_log_expiry.py` suite: 88 passed, including exact end-retry evidence, timestamp equality, and migration-restored timestamp replay checks. |
+| Static checks | Ruff lint, formatting, compilation with an external bytecode cache, and `git diff --check` passed for the self-reviewed current candidate. Changed source and test files include `peach/decisions.py`, `peach/state.py`, `tests/test_step_acceptance.py`, and `tests/test_raw_log_expiry.py`. |
+| Product evidence boundary | No product cumulative-check verifier, runtime review provenance authority, automatic-criterion evidence authority, or human-response authority is registered. Default production acceptance and human responses remain fail-closed; test-only authority patches exercise the guards but do not qualify product evidence. |
+| Independent review | Rounds 01–18 returned **FAIL** for their then-current candidates. Round 14 identified commit-time review fencing, malformed live state, and run-end actor/retry gaps; round 15 identified terminal-transition and migration replay gaps; round 16 identified missing or contradictory terminal migration evidence, replay timestamp validation, and exact pause retries. Round 17 found four high blockers: criterion references were not authoritative, held-pause actors were not bound to the runner, end retries ignored mismatched evidence, and audit end timestamps differed from authoritative state. Round 18 found malformed lifecycle timestamps could be replayed outside `run_ended`; this candidate validates every decision lifecycle timestamp and adds direct replay/migration regressions. Round 19 returned **PASS**, independently passing 89 focused, 134 adjacent and 88 raw-log tests; direct probes found no bypass. Ruff lint passed and 33 files compiled in memory. The report notes five existing IP-06B files would be reformatted by Ruff 0.15.12; the current changed files pass targeted formatting. Nineteen IP-06B reviews have been used under the Owner-authorized total of twenty; IP-06B now passes. The visible round 09 probe discrepancy and runner-policy fix are recorded above. |
+| Round 05 report and scope limitation | `.reviews/IP-06B/round_05_review.md` is the complete, unedited report; `.reviews/IP-06B/round_05_prompt.md` and `round_05_stderr.log` preserve its prompt and CLI diagnostics. The CLI sandbox could not read the earlier host-side review reports, so the tailored round 05 prompt reproduced their findings for re-evaluation. The report records three direct probes and an unchanged snapshot. |
+| Round 06 report and scope limitation | `.reviews/IP-06B/round_06_review.md` is the complete, unedited report; `round_06_prompt.md` and `round_06_stderr.log` preserve the prompt and CLI diagnostics. The report contains four direct blocker probes, passing independent suites (52/131/83), and an unchanged snapshot. |
+| Round 07 report and scope limitation | `.reviews/IP-06B/round_07_review.md` is the complete, unedited report; `round_07_prompt.md` and `round_07_stderr.log` preserve its prompt and CLI diagnostics. The reviewer independently passed 58 focused, 131 adjacent and 83 raw-log tests, then directly reproduced acceptance from `ready` after a reviewed-to-ready resume; replay temporarily returned the accepted prefix, but the next evaluation rejected the invalid lifecycle history. The snapshot remained unchanged. |
+| Round 08 report and scope limitation | `.reviews/IP-06B/round_08_review.md` is the complete, unedited report; `round_08_prompt.md` and `round_08_stderr.log` preserve its prompt and CLI diagnostics. It independently passed 60 focused, 131 adjacent and 83 raw-log tests and reported two direct replay blockers. The snapshot remained unchanged. Its initial adjacent-suite run produced 20 materialization failures because the private scratch directory was not kept available to the complete test process; the reviewer reran it with a persistent, private scratch directory in one shell transaction and the suite passed. |
+| Round 09 report and scope limitation | `.reviews/IP-06B/round_09_review.md` is the complete, unedited report; `round_09_prompt.md` and `round_09_stderr.log` preserve its prompt and CLI diagnostics. It independently passed 63 focused, 131 adjacent and 83 raw-log tests and reported a runner-policy replay blocker. The snapshot remained unchanged. The report's probe summary says replay returned `STEP-1` and `STEP-2`, but its visible script only creates a STEP-2 evaluation; rerunning that script reproduced the runner mismatch and rejected live evaluation, while direct replay returned only `STEP-1`. |
+| Round 10 report and scope limitation | `.reviews/IP-06B/round_10_review.md` is the complete, unedited report; `round_10_prompt.md` and `round_10_stderr.log` preserve the prompt and CLI diagnostics. The independent snapshot was unchanged, and the report records 64 focused, 131 adjacent and 83 raw-log tests before the post-review fixes. The following entry preserves the round 11 report and its snapshot-object environment failure. |
+| Round 11 report and scope limitation | `.reviews/IP-06B/round_11_review.md` is the complete report; `round_11_prompt.md` and `round_11_stderr.log` preserve its prompt and CLI diagnostics. It returned **FAIL** with a run-end replay blocker; the reviewer passed 70 focused and 131 adjacent tests, while one raw-log test and snapshot Git status/diff failed because the shared object alternate was inaccessible inside the sandbox. No candidate files were modified. |
+| Round 12 report and scope limitation | `.reviews/IP-06B/round_12_review.md` is the complete report; `round_12_prompt.md` and `round_12_stderr.log` preserve the prompt and CLI diagnostics. It returned **FAIL** with the three replay blockers and two recommendations recorded above. The reviewer passed 72 focused, 131 adjacent and 83 raw-log tests; the self-contained snapshot's Git checks passed and no candidate files were modified. |
+| Round 13 report and scope limitation | `.reviews/IP-06B/round_13_review.md` is the complete, unedited report; `round_13_prompt.md` and `round_13_stderr.log` preserve its prompt and CLI diagnostics. It returned **FAIL** with two high blockers and two recommendations. The reviewer passed 76 focused, 133 adjacent and 83 raw-log tests; direct probes reproduced the lifecycle and presentation-lineage issues. The self-contained snapshot's Git checks passed and no candidate files were modified. |
+| Round 14 report and scope limitation | `.reviews/IP-06B/round_14_review.md` is the complete report; `round_14_prompt.md` and `round_14_stderr.log` preserve its prompt and CLI diagnostics. It returned **FAIL** with three high blockers and three direct-test recommendations; the reviewer passed 79 focused, 133 adjacent, and 83 raw-log tests, with no environment failures. Its self-contained snapshot was unchanged. The current candidate closes the three blockers and adds the requested race, actor, and malformed-stage regressions. |
+| Round 15 report and scope limitation | `.reviews/IP-06B/round_15_review.md` is the complete report; `round_15_prompt.md` and `round_15_stderr.log` preserve its prompt and CLI diagnostics. It returned **FAIL** with two high blockers and one recommendation; the reviewer independently passed 83 focused, 134 adjacent, and 85 raw-log tests, with no environment failures. Direct probes reproduced both terminal-transition and migration replay issues; the self-contained snapshot remained unchanged. The current candidate fixes both blockers and adds direct regressions. |
+| Round 16 report and scope limitation | `.reviews/IP-06B/round_16_review.md` is the complete, unedited report; `round_16_prompt.md` and `round_16_stderr.log` preserve its prompt and CLI diagnostics. It returned **FAIL** with three high blockers and one recommendation; the reviewer independently passed 83 focused, 134 adjacent, and 85 raw-log tests, with no environment failures. Direct probes reproduced missing terminal migration evidence, contradictory stage/type migration, ignored malformed end timestamps, and unchecked pause retries. The self-contained snapshot remained unchanged. |
+| Round 17 report and scope limitation | `.reviews/IP-06B/round_17_review.md` is the complete, unedited report; `round_17_prompt.md` and `round_17_stderr.log` preserve its prompt and CLI diagnostics. It returned **FAIL** with four high blockers; direct probes reproduced arbitrary automatic-criterion evidence acceptance and replay, foreign held-pause actor acceptance, mismatched end-retry evidence acceptance, and explicit/default end timestamp divergence. Independent focused, adjacent, and raw-log suites passed; the self-contained snapshot remained unchanged and there were no environment failures. |
+| Round 18 report and scope limitation | `.reviews/IP-06B/round_18_review.md` is the complete, unedited report; `round_18_prompt.md` and `round_18_stderr.log` preserve the prompt and CLI diagnostics. It returned **FAIL** with one high replay blocker: timestamps on lifecycle events other than `run_ended` were not validated. The reviewer passed 87 focused and 87 raw-log tests; adjacent tests passed 134 on a temporary copy after fixture permissions were corrected, following an initial snapshot setup failure. The 8 targeted probes, Ruff lint, in-memory Python compilation, and Git checks passed; the self-contained snapshot remained unchanged. |
+| Round 19 report and scope limitation | `.reviews/IP-06B/round_19_review.md` is the complete, unedited report; `round_19_prompt.md` and `round_19_stderr.log` preserve its prompt and CLI diagnostics. It returned **PASS** with no blocking findings. Focused, adjacent and raw-log suites passed 89/134/88 tests; direct probes rejected mismatched end-retry evidence, second terminal events, foreign held checkpoints, and malformed migration timestamps. Ruff lint, in-memory compilation of 33 Python files, and `git diff --check HEAD` passed. The broad and IP-06B-slice Ruff format checks reported 27 and 5 pre-existing files respectively; the three files changed for round 19 passed targeted formatting. The self-contained snapshot remained unchanged. |
+| Review artifacts | Rounds 01–19 have preserved `round_NN_prompt.md`, `round_NN_review.md`, and `round_NN_stderr.log` files under `.reviews/IP-06B/`; rounds 05–19 have self-contained snapshots. Rounds 01–18 returned explicit **FAIL** verdicts for their reviewed candidates; round 19 returned **PASS**. |
+| Step gate | **IP-06B PASS.** Nineteen IP-06B review rounds were used; the authorized twentieth round remains unused. Continue only to the explicitly authorized IP-06A/B integration quality gate; do not proceed to IP-06C or later. |
+
+### 2026-12-09 IP-06A/B integration quality gate
+
+| Gate | Status and evidence |
+| --- | --- |
+| Integration self-review | IP-06A `ReviewEnvelope` history preserves ordered prior reviews and finding dispositions, binds each review to run/step/plan/candidate/evaluation, and validates canonical timestamps. IP-06B reloads that history before recording a review or decision, checks the current evaluation and candidate, and commits state changes with version and before-commit rechecks. The ordinary PASS, Owner non-PASS, rejection, fresh-review, stale-approval, resume, accepted-prefix replay, and migration paths are covered across the combined suites. Test-only authorities remain test-only; product acceptance and human responses remain fail-closed because product authority registries are empty. |
+| Combined regression tests | `PYTHONPATH=.:tests/fixtures/closed_loop_dummy_project python3 -m pytest -p no:cacheprovider -q tests/test_step_acceptance.py tests/test_review_protocol.py tests/test_candidate_seal.py tests/test_candidate_checks.py tests/test_state_store.py tests/test_plan.py tests/test_plan_mapping.py tests/test_raw_log_expiry.py`: **311 passed** in one combined run. |
+| Independent integration review | `.reviews/IP-06A-B_integration/round_01_review.md` returned **PASS** with no blocking findings. Copilot independently passed the combined 311-test suite in 163.93 seconds, five focused authority/replay probes, Ruff lint, Python compilation, and `git diff --check`; the snapshot remained unchanged. The corresponding prompt and stderr are preserved in `round_01_prompt.md` and `round_01_stderr.log`. One of five authorized integration rounds was used. |
+| Non-blocking recommendations | The reviewer recommends rejecting future `received_at` values in the review envelope and finding-disposition validators; current protocol validation enforces canonical UTC spelling but not a non-future bound. Ruff 0.15.12 also reports formatting differences in `peach/candidate.py`, `peach/plan.py`, and `tests/test_review_protocol.py`. The reviewer classified both items as low, non-blocking recommendations; no code change was made after PASS. |
+| Step gate | **IP-06A PASS; IP-06B PASS; IP-06A/B integration PASS.** The sequential task and its integration quality gate are complete. Stop here; do not proceed to IP-06C or later. |
+
+#### Reusable Copilot review invocation
+
+The owner authorized sending this project's IP-06A/B and integration-review
+snapshots and prompts to GitHub Copilot CLI under the existing model, effort,
+`--allow-all`, and the Owner-authorized maximum of twenty IP-06B rounds. The
+following command successfully started rounds 01–19 and returned explicit verdicts;
+round 20 remains available for IP-06B, while the Owner-authorized integration
+review has its separate maximum of five rounds. The same invocation pattern was validated
+end-to-end in IP-06A rounds 04 and 05. The locally installed Copilot CLI reports
+version 1.0.122; inspect the effective version for each review run:
+
+```sh
+copilot --allow-all --sandbox --trust-folder \
+  --model mai-code-2-flash --reasoning-effort max \
+  -C "$SNAPSHOT" -p "$(cat "$PROMPT_FILE")" \
+  > "$REPORT_FILE" 2> "$ERROR_FILE"
+```
+
+Run this through the approved elevated command context so the CLI can use its
+configured authentication and network. Keep `--sandbox`, preserve one prompt,
+report and stderr file per round, and use a fresh CLI prompt session. IP-06A
+round 04 confirmed the workspace recipe: place the isolated snapshot under the
+project's writable workspace, make the snapshot root and directories
+user-writable so Copilot can register and run tools, keep candidate source,
+documentation and tests read-only, and leave the snapshot `.git` metadata
+writable for status/diff. Build snapshots without shared Git objects: use
+an ordinary local clone plus a candidate-tree overlay, then verify that
+`.git/objects/info/alternates` is absent. Round 11 used a shared object
+alternate; Copilot sandbox could not resolve it and returned `bad object HEAD`,
+so its Git status/diff checks were unavailable. Keep the `.git` object database
+self-contained for later reviews. Save each round's prompt/report/stderr
+outside the snapshot.
+
+For pytest suites that create temporary repositories or candidate views, keep
+the private scratch directory alive for the complete test process and pass it
+as `TMPDIR` in the same shell transaction that runs pytest. For example:
+
+```sh
+RUN_TMP="$(mktemp -d /home/yu/Desktop/Python/.ip06b-review-XXXXXX)"
+chmod 700 "$RUN_TMP"
+TMPDIR="$RUN_TMP" PYTHONPATH=.:tests/fixtures/closed_loop_dummy_project \
+  PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider -q \
+  tests/test_review_protocol.py tests/test_candidate_seal.py \
+  tests/test_candidate_checks.py tests/test_state_store.py \
+  tests/test_plan.py tests/test_plan_mapping.py
+```
+
+Do not split scratch-directory setup from the pytest invocation across separate
+shell tool calls; the reviewer environment may not preserve shell variables or
+the temporary directory between calls.
+
+Earlier startup attempts using a read-only `/tmp` snapshot exited before
+session construction while Copilot tried to write session ownership; those
+attempts made no provider/model request. Rounds 05–17 used fresh `-p`
+invocations, the required model and effort, exited 0, and returned **FAIL**.
+Round 11 found the run-end replay blocker, and round 12 found three additional
+replay blockers plus two recommendations. The current candidate fixes those
+findings and has passed self-review. Round 16 found three high blockers for
+missing, contradictory, and timestamp-free migrated run-end evidence, plus an
+unchecked idempotent pause retry; the current candidate now rejects those
+histories or checks the complete retry request. Round 11's raw-log test and Git
+status/diff failures came from the shared object alternate described above. The
+Round 17 found four high blockers covering criterion-evidence authority,
+held-pause runner binding, exact end-retry evidence, and run-end timestamp
+consistency. The current candidate adds fail-closed criterion authority checks,
+database and replay actor checks for held checkpoints, exact evidence retries,
+and state-bound end-time validation. At that round-17 handoff, the Owner had
+authorized twenty total rounds and seventeen had been used. Rounds 18 and 19
+have since completed; round 19 returned PASS, leaving round 20 unused for
+IP-06B. The integration review uses its separate five-round maximum.
+Round 10's stderr noted that organization policy disables third-party and
+GitHub MCP servers, but the CLI review completed. The Owner expressly authorized sending these IP-06B implementation files,
+documentation, tests, snapshot and review prompt to Copilot for this workflow.
+No alternative reviewer was used.

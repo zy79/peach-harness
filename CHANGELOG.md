@@ -1,7 +1,123 @@
 # Changelog
 
+## 2026-12-09
+
+- `peach/decisions.py` — Close IP-06B round 18's replay blocker by validating every lifecycle event timestamp as parseable, canonical UTC and non-future before accepting lifecycle history.
+- `tests/test_step_acceptance.py` — Reject malformed/future timestamps across run-start, evaluation, review, acceptance and held/active resume history, and malformed rejection timestamps; focused suite passes 89 tests.
+- `tests/test_raw_log_expiry.py` — Verify schema-v1 migration-restored lifecycle records with malformed or future timestamps are rejected by decision replay; raw-log suite passes 88 tests.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record round 18 FAIL, its timestamp finding and remediation, 89/134/88 passing suites, and round 19 as pending under the twenty-round authorization.
+- `CHANGELOG.md` — Record the round 18 timestamp remediation, regression coverage, validation results, and round 19 review handoff.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record IP-06B round 19 PASS, its independent results and style-only note, and the combined IP-06A/B gate with 311 passing regression tests and integration review pending.
+- `CHANGELOG.md` — Record IP-06B round 19 PASS and the integration-review handoff.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record IP-06A/B integration round 01 PASS, the independent 311-test and five-probe results, and two low non-blocking recommendations; close this task's gate and stop before IP-06C.
+- `CHANGELOG.md` — Record the completed IP-06A/B integration quality gate and its non-blocking recommendations.
+- `peach/decisions.py` — Address IP-06B round 17's automatic-criterion evidence finding with a registered current/persisted authority contract, decision-v3 attestations, replay and commit revalidation, and read compatibility for legacy decision-v2 records; keep the product authority registry empty and fail closed.
+- `peach/state.py` — Address IP-06B round 17's lifecycle findings: restrict held `run_resumed` events to `mark_run_resumable()`, bind pause actors to the durable run-start actor inside the transaction, compare idempotent end-retry evidence exactly, and write/validate run-end timestamps against authoritative `ended_at`.
+- `tests/test_step_acceptance.py` — Add regressions for unregistered automatic criterion evidence, persisted authority revocation, foreign held-checkpoint actors, authoritative end-time replay, and legacy decision-v2 reads; focused suite passes 87 tests.
+- `tests/test_raw_log_expiry.py` — Verify default and explicit run-end event timestamps equal stored `ended_at`, and mismatched end-retry evidence is rejected; raw-log suite passes 87 tests.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record round 17's four high findings, remediation evidence, 87/134/87 passing suites, and round 18 as pending under the twenty-round authorization.
+- `CHANGELOG.md` — Record round 17's remediation, regressions, and updated review handoff.
+- `peach/state.py` — Close IP-06B round 16 migration and retry findings: schema-v1 terminal history must contain exactly one recognized final event matching the run version/stage and durable runner, with contiguous history and a trustworthy non-future end timestamp; malformed legacy histories now abort migration transactionally. Pause retries validate the original runner, version, command ID, and evidence before returning an existing event.
+- `peach/decisions.py` — Reject replay of `run_ended` events with malformed, noncanonical, or future UTC timestamps.
+- `tests/test_raw_log_expiry.py` — Cover missing, multiple, post-terminal, mismatched-stage, wrong-actor, malformed-time, and future-time v1 migration evidence, migration rollback, and exact pause-retry parameters; raw-log suite passes 87 tests.
+- `tests/test_step_acceptance.py` — Verify malformed, noncanonical, and future run-end timestamps fail both lifecycle validation and accepted-step replay; focused suite passes 83 tests.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record round 16 FAIL findings and the self-reviewed round 17 candidate, 83/134/87 passing tests, and rounds 17–20 as remaining under the twenty-round authorization.
+- `CHANGELOG.md` — Record the round 16 remediation and round 17 review handoff.
+- `peach/state.py` — Fix IP-06B round 15 terminal-transition blockers: only the canonical `run_ended` event may target a terminal stage, a run cannot accept another terminal event after it ends, and schema-v1 migration converts recognized legacy terminal events to replayable `run_ended` events while preserving their version, command ID, actor, and timestamp.
+- `tests/test_raw_log_expiry.py` — Add direct regressions for generic terminal transitions, duplicate run-end transitions, and schema-v1 terminal migration replay; the raw-log suite passes 85 tests.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record round 15's FAIL findings and remediation, current 83/134/85 passing tests, and round 16 as pending under the twenty-round authorization.
+- `CHANGELOG.md` — Record the IP-06B round 15 remediation and round 16 handoff.
+- `peach/decisions.py` — Fix IP-06B round 14's review-recording race by locking the sealed candidate and confirmed-plan source and revalidating runtime-review provenance, candidate identity, and plan bytes inside the SQLite commit callback.
+- `peach/state.py` — Reject malformed persisted and migrated lifecycle stages without normalization; bind live and direct `run_ended` commits to the durable `run_started` actor and full history; require idempotent end retries to match terminal stage, timestamp, actor, and original expected version.
+- `tests/test_step_acceptance.py` — Add commit-boundary regressions for candidate and plan drift during review recording, reviewer-authority revocation, and noncanonical current-state stages; the focused suite passes 83 tests.
+- `tests/test_state_store.py` — Verify a whitespace-padded persisted stage blocks reads and transitions.
+- `tests/test_raw_log_expiry.py` — Verify original run-end actor and exact retry checks, direct-transition actor rejection, and schema-v1 migration failure on malformed stage data; the raw-log suite passes 85 tests.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record round 14's FAIL findings and remediation, current 83/134/85 test results, and round 15's pending handoff under the twenty-round authorization.
+- `CHANGELOG.md` — Record the IP-06B round 14 remediation and round 15 review handoff.
+
 ## 2026-12-08
 
+- `peach/state.py` — Reject normalized stage aliases in public hold/resume APIs and require live resume actors to match the durable `run_started` actor before committing.
+- `peach/decisions.py` — Enforce accepted-prefix and next-step history before persisting reviews; carry review history across presentation-only plan records in the same execution revision while retaining exact evaluation binding.
+- `peach/review.py` — Validate the confirmed plan's current presentation chain before reusing historical review and disposition evidence; preserve exact evaluation and candidate checks.
+- `tests/test_step_acceptance.py` — Add regressions for public stage aliases, future-step live reviews, and review/finding continuity through plan presentation carry-forward and fresh acceptance; focused suite passes 79 tests.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record the round 13 FAIL findings, self-reviewed fixes, 79/133/83 passing tests, static checks, and round 14 as pending under the twenty-round authorization.
+- `CHANGELOG.md` — Record the round 13 IP-06B fixes, regressions, validation results, and round 14 handoff.
+- `peach/state.py` — Reject noncanonical lifecycle stages before transition processing so SQLite state and audit events retain the same lowercase stage.
+- `peach/decisions.py` — Fix IP-06B round 12 replay blockers by requiring canonical stages and a runner-bound run end, validating every saved evaluation and its review/runtime evidence, and fencing evaluation commits with candidate/plan locks and final checks.
+- `peach/checks.py` — Define and enforce the scratch-root ancestor trust boundary; shared writable ancestors require the sticky bit, including UID-mapped temporary directories.
+- `tests/test_step_acceptance.py` — Add regressions for forged lifecycle stages and run-end actors, undecided evaluations with missing candidate seals, and candidate/plan drift before evaluation commits; the focused suite passes 76 tests.
+- `tests/test_state_store.py` — Verify transitions reject uppercase and whitespace-padded stage values; included in the 133-test adjacent suite.
+- `tests/test_candidate_checks.py` — Verify a writable non-sticky scratch ancestor is rejected; included in the 133-test adjacent suite.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record round 12 FAIL findings, their remediation and scratch trust boundary, 76/133/83 test results, passing static checks, and round 13 as pending under the 20-round authorization.
+- `CHANGELOG.md` — Record the round 12 remediation, regressions, and updated review handoff.
+- `docs/HUMAN_DECISIONS.md` — Record the Owner's choice to use the current local OS account (UID 1000, `yu`) as both project Owner and operator under the approved local-control design, and raise the total IP-06B independent-review cap from ten to twenty rounds while retaining the existing Copilot data-export scope.
+- `CHANGELOG.md` — Record the current-account identity decision and the additional ten authorized IP-06B review rounds.
+- `peach/decisions.py` — Address IP-06B round 10 replay-order and presentation-only plan findings, add the fail-closed human-response authority interface, and fix round 11 so valid final `run_ended` events preserve accepted-prefix replay while malformed or nonfinal end events remain rejected.
+- `peach/checks.py` — Reopen confirmed check contracts against the exact immutable plan record they cite so presentation-only carry-forward does not invalidate historical evidence; live execution still reconciles the current plan path.
+- `peach/plan.py` — Expose exact immutable confirmed-plan loading for historical evidence validation while retaining current-source reconciliation for live execution.
+- `tests/test_step_acceptance.py` — Add replay regressions for accepted-step re-evaluation, future-step skipping, presentation-only carry-forward, human-response enforcement, and run-end replay; update a malformed-history fixture to decision schema v2; focused suite passes 72 tests.
+- `tests/test_candidate_checks.py` — Verify historical contracts reopen against exact plan records after presentation carry-forward or source removal while current-plan loading still requires reconciliation; adjacent suites pass 131 tests.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record round 11 FAIL and its run-end replay finding, the self-reviewed fix, 72/131/83 checks, the shared-object snapshot failure, and the self-contained Git snapshot recipe; rounds 12–20 remain authorized.
+- `CHANGELOG.md` — Record the round 11 run-end replay repair, regression tests, validation, environment limitation, and round 12 handoff.
+- `peach/decisions.py` — Fix IP-06B round 09's replay runner-policy inconsistency by deriving the canonical runner from `run_started`, requiring explicit live runner IDs to match it, and validating every evaluation actor.
+- `tests/test_step_acceptance.py` — Add a replay regression for a runner change after run start and verify the live API rejects the same policy; the focused suite passes 64 tests.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record round 09 FAIL, its runner-policy finding and probe-output discrepancy, the remediation and 64/131/83 validation results, and round 10 as the final authorized review.
+- `CHANGELOG.md` — Record the round 09 replay runner fix, regression coverage, and final review gate.
+- `peach/decisions.py` — Fix IP-06B round 08 replay blockers by requiring exact held-checkpoint restoration and a terminal decision before any same-step evaluation replacement.
+- `tests/test_step_acceptance.py` — Add regressions for mismatched resume replay and undecided, reviewed, or late-terminal evaluation replacement; the focused suite passes 63 tests.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record round 08 FAIL and its two replay blockers, the remediation and 63/131/83 validation results, the persistent `TMPDIR` test setup, and round 09 pending under the Owner-authorized ten-round maximum.
+- `CHANGELOG.md` — Record the round 08 replay blockers, remediation, validation results, and current review gate.
+- `peach/state.py` — Fix the IP-06B round 07 source-stage bypass by sharing the decision lifecycle transition table with transaction-time state validation and requiring resume to restore the exact persisted checkpoint.
+- `peach/decisions.py` — Check each proposed review, evaluation, rejection or acceptance against its permitted source stage; validate lifecycle order before accepted-prefix replay so persisted terminal decisions cannot contradict their preceding stage.
+- `tests/test_step_acceptance.py` — Add wrong-stage decision and StateStore guards, exact-checkpoint resume and malformed replay regressions; focused suite passes 60 tests.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record round 07 FAIL and its direct live/replay probe, the remediation candidate and 60/131/83 passing self-review suites, and round 08 pending under the Owner-authorized ten-round maximum.
+- `CHANGELOG.md` — Record the round 07 lifecycle-source blocker, fixes, validation results and current review gate.
+- `peach/state.py` — Require active resume targets to match the latest persisted active checkpoint, while retaining the explicit restart-at-ready path; verify audit history still matches the held state before committing.
+- `peach/decisions.py` — Fix IP-06B round 06 blockers by preventing replacement of undecided evaluations, validating historical rejection candidate/plan/contracts bindings, and fencing rejection commits with candidate/plan locks and transaction-time rechecks.
+- `tests/test_step_acceptance.py` — Add regressions for invalid resume targets, unfinished/reviewed evaluation replacement, forged rejection history, and candidate/plan drift at rejection commit; focused suite passes 58 tests.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record the round 06 FAIL findings, remediation and self-review evidence (58/131/83 tests), the reusable Copilot invocation, and round 07 pending under the Owner-authorized ten-round cap.
+- `CHANGELOG.md` — Record round 06 blocker remediation, regression coverage and the current review gate.
+- `peach/decisions.py` — Fix IP-06B round 05 findings by requiring Owner-covered finding IDs in review order, binding the initial `run_started` actor to the configured runner, and validating decision lifecycle event types and predecessor stages.
+- `tests/test_step_acceptance.py` — Add round 05 regressions for override replay ordering, foreign run starts, unknown lifecycle events, and invalid review/rejection transitions; 52 focused tests pass.
+- `docs/HUMAN_DECISIONS.md` — Record the Owner's authorization for up to ten total IP-06B review rounds, superseding the original five-round cap while preserving the existing data-export scope.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record round 05 blocker remediation, 52/131/83 passing tests, the revised ten-round ceiling, and round 06 as pending for the current candidate.
+- `CHANGELOG.md` — Record the round 05 fixes, regression tests, and updated Owner authorization.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record IP-06B round 05 **FAIL**, its three unresolved lifecycle/replay blockers, 46/131/83 passing test results, the final review-round limit, review artifacts, and the verified Copilot CLI invocation through round 05.
+- `CHANGELOG.md` — Record the IP-06B round 05 final permitted review and stop condition.
+- `peach/state.py` — Make active resume transitions exclusive to `resume_run`, restrict resumable checkpoint markers to held stages, verify the preceding held stage inside the state transaction, and reject direct active-resume transitions.
+- `peach/decisions.py` — Revalidate runtime-review and cumulative authorities inside the acceptance transaction; validate the complete terminal/review event order during accepted-prefix replay; bind active resumes to the configured runner.
+- `tests/test_step_acceptance.py` — Add round 04 regressions for pause-helper and generic-transition resume bypasses, runner-bound resume, post-acceptance rejection/review history, and authority revocation before commit; 46 focused tests pass.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record IP-06B round 04 FAIL, remediation and validation, the remaining non-blocking sticky-directory recommendation, round 05 as the final permitted review, and the Copilot invocation's four completed IP-06B rounds.
+- `CHANGELOG.md` — Record IP-06B round 04 fixes, self-review and validation status.
+- `peach/decisions.py` — Fix IP-06B round 03 blockers for held-run advancement, runner-bound PASS actors, candidate/plan commit races, quarantined historical seals and malformed accepted-history evidence; add transaction-time rechecks and preserve fail-closed product authorities.
+- `peach/candidate.py`, `peach/plan.py`, and `peach/state.py` — Add durable workspace identity and quarantine validation, candidate and confirmed-plan transaction locks, a persisted active resume transition, and a state-transaction pre-commit validation callback.
+- `tests/test_step_acceptance.py` — Add round 03 blocker regressions for paused/resumed runs, actor forgery, candidate/plan races, quarantined and wrong-workspace seals, and malformed historical evidence; 39 focused tests pass.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record IP-06B round 03 FAIL, the remediation candidate, 39 focused / 131 adjacent / 83 raw-log tests, static checks, review artifacts and the reusable Copilot CLI invocation under the Owner's data-export authorization.
+- `CHANGELOG.md` — Record IP-06B round 03 fixes, self-review and validation status.
+- `peach/decisions.py` — Fix IP-06B round 02 blockers by validating the complete run lifecycle, persisting evaluation policy, retaining runtime review provenance, and replaying historical review and cumulative-check evidence through the exact registered authorities.
+- `tests/test_step_acceptance.py` — Add round 02 regression coverage for repeated run starts, revoked review/check authorities, candidate-mismatched receipts, unapproved historical approvers and reordered acceptance history; 22 focused tests pass.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record IP-06B round 02 FAIL, remediation and validation results; clarify the verified Copilot invocation and writable snapshot recipe for rounds 01–03.
+- `CHANGELOG.md` — Record the IP-06B round 02 implementation, regression tests and review status.
+- `peach/decisions.py` — Fix IP-06B round 01 blockers by requiring exact registered authority instances, sealing cumulative evidence, verifying live candidate seals, requiring started-run history and revalidating full accepted-prefix evidence. Product acceptance remains fail-closed until qualified authorities are registered.
+- `tests/test_step_acceptance.py` — Add regression tests for the round 01 blockers, actual candidate seals and the default unregistered-authority boundary; isolate test-only authority registration to transaction-path tests.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record IP-06B round 01 FAIL, remediation, 16 focused and 131 adjacent tests, fail-closed product authority status, and confirmation that the documented Copilot invocation completed round 01.
+- `CHANGELOG.md` — Record the IP-06B round 01 review fixes, regression tests and validation results.
+- `peach/decisions.py` — Add IP-06B evaluation, latest-review, cumulative-check, criterion, approval, owner-override and rejection validation with version-guarded decision persistence.
+- `tests/test_step_acceptance.py` — Cover zero-finding PASS, dismissed findings followed by a fresh clean review, Owner-only non-PASS, durable rejection, stale responses, cumulative checks, mandatory criteria and approvals.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record the IP-06B implementation candidate, self-review checks, review-pending status, and the unqualified product cumulative-check authority boundary.
+- `CHANGELOG.md` — Record the IP-06B decision transaction implementation and its validation status.
+- `docs/HUMAN_DECISIONS.md` — Record the Owner's scoped authorization to send PEACH review snapshots and prompts to Copilot for IP-06A/B and integration review.
+- `peach/review.py` — Address IP-06A round 03 blockers and round 04 recommendations with cross-round identity/evaluation lineage, bound disposition evidence, immutable settled decisions, canonical UTC timestamps and normalized artifact cleanup errors.
+- `tests/test_review_protocol.py` — Add negative coverage for reused attempts/sessions, candidate/evaluation reuse, disposition evidence scope, stale/noncanonical records, duplicate IDs, size limits, timestamp normalization and cleanup-error translation.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record the IP-06A round 03 FAIL, round 04 PASS on its candidate, round 05 PASS on the current candidate, 28/20/83 test results, the non-blocking test-hardening recommendation and the confirmed Copilot invocation/workspace recipe.
+- `CHANGELOG.md` — Record the scoped Copilot disclosure authorization, IP-06A review findings/fixes and the round 05 PASS for the current candidate.
+- `.gitignore` — Exclude the required `.reviews/` independent-review artifact directory from Git tracking.
+- `docs/HUMAN_DECISIONS.md` — Record the Owner's acceptance of the bounded IP-05E account/billing evidence limits and authorization to start IP-06A/B.
+- `peach/review.py` — Bind review verdicts and findings to exact evaluations, require complete ordered finding history, and add canonical immutable review artifact persistence with integrity checks.
+- `tests/test_review_protocol.py` — Cover current-candidate PASS/FAIL consistency, stale bindings, finding dispositions, fresh review after dismissal, ordered history, evidence retention, and malformed records.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record the Owner Review acceptance, IP-06A implementation checks, incomplete Copilot invocations, and the external-review approval blocker.
+- `CHANGELOG.md` — Record the review-artifact ignore rule, Owner Review decision, IP-06A implementation/tests, and interim validation status.
 - `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record the independent IP-05E PASS for a supervised synthetic subscription pilot, preserve its account/billing limits, and hand off to Owner Review before IP-06.
 - `docs/HUMAN_DECISIONS.md` — Record the independent pilot-scope PASS and leave Owner acceptance of Copilot's account/billing evidence limits pending.
 - `CHANGELOG.md` — Record the IP-05E independent review outcome and Owner Review handoff.

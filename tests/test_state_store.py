@@ -19,6 +19,7 @@ from peach.artifacts import ArtifactIntegrityError
 from peach.state import (
     DuplicateCommandError,
     RunState,
+    RunLifecycleConflictError,
     StateConflictError,
     StateStore,
 )
@@ -84,9 +85,7 @@ class StateStoreTests(unittest.TestCase):
         )
 
         reopened = StateStore(self.directory)
-        self.assertEqual(
-            reopened.get_state("run-1"), RunState("run-1", 2, "review")
-        )
+        self.assertEqual(reopened.get_state("run-1"), RunState("run-1", 2, "review"))
         history = reopened.audit_events("run-1")
         self.assertEqual([entry.version for entry in history], [1, 2])
         self.assertEqual(history[-1], event)
@@ -94,6 +93,32 @@ class StateStoreTests(unittest.TestCase):
         self.assertEqual(event.evidence, (digest,))
         self.assertEqual(datetime.fromisoformat(event.timestamp).tzinfo, UTC)
         self.assertEqual(reopened.artifacts.read(digest), content)
+
+    def test_noncanonical_persisted_stage_blocks_reads_and_transitions(self) -> None:
+        """A damaged state mirror is rejected without stage normalization."""
+
+        self._start_run()
+        with closing(sqlite3.connect(self.database)) as database, database:
+            database.execute(
+                "UPDATE run_state SET stage = ' READY ' WHERE run_id = 'run-1'"
+            )
+
+        with self.assertRaisesRegex(
+            RunLifecycleConflictError, "canonical lowercase strings"
+        ):
+            self.store.get_state("run-1")
+        with self.assertRaisesRegex(
+            RunLifecycleConflictError, "canonical lowercase strings"
+        ):
+            self.store.transition(
+                "run-1",
+                expected_version=1,
+                stage="review",
+                command_id="reject-malformed-current-stage",
+                actor="runner",
+                event_type="advanced",
+            )
+        self.assertEqual(len(self.store.audit_events("run-1")), 1)
 
     def test_either_write_failure_rolls_back_and_allows_retry(self) -> None:
         self._start_run()
@@ -110,9 +135,7 @@ class StateStoreTests(unittest.TestCase):
                             SELECT RAISE(ABORT, 'injected write failure');
                         END"""
                     )
-                with self.assertRaisesRegex(
-                    sqlite3.IntegrityError, "injected"
-                ):
+                with self.assertRaisesRegex(sqlite3.IntegrityError, "injected"):
                     self._change_stage()
                 reopened = StateStore(self.directory)
                 self.assertEqual(
@@ -126,9 +149,7 @@ class StateStoreTests(unittest.TestCase):
                     database.execute("DROP TRIGGER fail_write")
 
         self._change_stage()
-        self.assertEqual(
-            self.store.get_state("run-1"), RunState("run-1", 2, "review")
-        )
+        self.assertEqual(self.store.get_state("run-1"), RunState("run-1", 2, "review"))
         self.assertEqual(len(self.store.audit_events("run-1")), 2)
 
     def test_process_exit_between_sqlite_writes_rolls_back(self) -> None:
@@ -161,9 +182,7 @@ class StateStoreTests(unittest.TestCase):
         """)
 
         self.store = StateStore(self.directory)
-        self.assertEqual(
-            self.store.get_state("run-1"), RunState("run-1", 1, "ready")
-        )
+        self.assertEqual(self.store.get_state("run-1"), RunState("run-1", 1, "ready"))
         self.assertEqual(self.store.audit_events("run-1"), previous)
         self._change_stage()
         self.assertEqual(len(self.store.audit_events("run-1")), 2)
@@ -184,9 +203,7 @@ class StateStoreTests(unittest.TestCase):
                 actor="owner",
                 event_type="run_started",
             )
-        self.assertEqual(
-            self.store.get_state("run-1"), RunState("run-1", 2, "review")
-        )
+        self.assertEqual(self.store.get_state("run-1"), RunState("run-1", 2, "review"))
         self.assertEqual(self.store.audit_events("run-1"), previous)
         self.assertIsNone(self.store.get_state("run-2"))
         self.assertEqual(self.store.audit_events("run-2"), ())
@@ -198,6 +215,26 @@ class StateStoreTests(unittest.TestCase):
         self.assertEqual(len(self.store.audit_events("run-1")), 1)
         self._change_stage()
         self.assertEqual(len(self.store.audit_events("run-1")), 2)
+
+    def test_transition_rejects_noncanonical_stage(self) -> None:
+        """State persistence retains only trimmed lowercase stage names."""
+
+        self._start_run()
+        for stage in ("PAUSED", " review"):
+            with self.subTest(stage=stage):
+                with self.assertRaisesRegex(
+                    RunLifecycleConflictError, "canonical lowercase"
+                ):
+                    self.store.transition(
+                        "run-1",
+                        expected_version=1,
+                        stage=stage,
+                        command_id=f"noncanonical-{stage!r}",
+                        actor="runner",
+                        event_type="advanced",
+                    )
+        self.assertEqual(self.store.get_state("run-1").version, 1)
+        self.assertEqual(len(self.store.audit_events("run-1")), 1)
 
     def test_reopen_rejects_unknown_schema_version(self) -> None:
         self._start_run()
@@ -289,8 +326,11 @@ class StateStoreTests(unittest.TestCase):
             raise SystemExit(1)
         """)
         child = subprocess.run(
-            [sys.executable, "-c", script], capture_output=True,
-            text=True, timeout=10, check=False,
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
         )
         self.assertEqual(child.returncode, 0, child.stderr)
 
@@ -371,7 +411,9 @@ class StateStoreTests(unittest.TestCase):
             self._change_stage()
         except sqlite3.Error:
             pass
-        self.assertEqual(external.read_bytes(), b"external journal must remain unchanged")
+        self.assertEqual(
+            external.read_bytes(), b"external journal must remain unchanged"
+        )
 
     def test_interrupted_staging_is_unpublished_and_retryable(self) -> None:
         self._start_run()
@@ -468,9 +510,7 @@ class StateStoreTests(unittest.TestCase):
             self.store.artifacts.publish(content)
         with self.assertRaises(ArtifactIntegrityError):
             self._change_stage(evidence=(digest,))
-        self.assertEqual(
-            self.store.get_state("run-1"), RunState("run-1", 1, "ready")
-        )
+        self.assertEqual(self.store.get_state("run-1"), RunState("run-1", 1, "ready"))
         self.assertEqual(len(self.store.audit_events("run-1")), 1)
 
     def test_storage_and_published_files_are_private(self) -> None:

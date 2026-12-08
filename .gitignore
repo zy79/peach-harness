@@ -22,6 +22,7 @@ dist/
 .coverage
 .coverage.*
 htmlcov/
+/.reviews/
 
 # Editors and operating systems
 .idea/

@@ -15,11 +15,12 @@ import stat
 import tempfile
 import threading
 import weakref
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from types import MappingProxyType
 
 from .artifacts import (
     ArtifactStore,
@@ -36,6 +37,32 @@ from .artifacts import (
 
 _SCHEMA_VERSION = 2
 _VFS_NAME = b"peach-anchored-v1"
+_HELD_RUN_STAGES = frozenset(
+    {
+        "paused",
+        "waiting",
+        "waiting_for_owner",
+        "blocked",
+        "stopped",
+        "failed",
+        "resumable",
+    }
+)
+_ACTIVE_RESUME_STAGES = frozenset(
+    {"ready", "evaluating", "reviewed", "fix_required", "step_accepted"}
+)
+_DECISION_LIFECYCLE_TRANSITIONS = MappingProxyType(
+    {
+        "evaluation_started": (
+            "evaluating",
+            frozenset({"ready", "fix_required", "step_accepted"}),
+        ),
+        "review_recorded": ("reviewed", frozenset({"evaluating", "reviewed"})),
+        "step_rejected": ("fix_required", frozenset({"evaluating", "reviewed"})),
+        "step_accepted_pass": ("step_accepted", frozenset({"reviewed"})),
+        "step_accepted_by_owner": ("step_accepted", frozenset({"reviewed"})),
+    }
+)
 _vfs_lock = threading.Lock()
 _anchored_vfs: object | None = None
 
@@ -53,9 +80,21 @@ class _SqliteVfs(ctypes.Structure):
     ] + [
         (name, ctypes.c_void_p)
         for name in (
-            "open", "delete", "access", "full_path", "dlopen", "dlerror",
-            "dlsym", "dlclose", "randomness", "sleep", "current_time",
-            "last_error", "current_time64", "set_syscall", "get_syscall",
+            "open",
+            "delete",
+            "access",
+            "full_path",
+            "dlopen",
+            "dlerror",
+            "dlsym",
+            "dlclose",
+            "randomness",
+            "sleep",
+            "current_time",
+            "last_error",
+            "current_time64",
+            "set_syscall",
+            "get_syscall",
             "next_syscall",
         )
     ]
@@ -94,12 +133,11 @@ def _register_anchored_vfs() -> None:
         library.sqlite3_vfs_find.argtypes = [ctypes.c_char_p]
         library.sqlite3_vfs_find.restype = ctypes.POINTER(_SqliteVfs)
         library.sqlite3_vfs_register.argtypes = [
-            ctypes.POINTER(_SqliteVfs), ctypes.c_int
+            ctypes.POINTER(_SqliteVfs),
+            ctypes.c_int,
         ]
         library.sqlite3_vfs_register.restype = ctypes.c_int
-        library.sqlite3_uri_parameter.argtypes = [
-            ctypes.c_void_p, ctypes.c_char_p
-        ]
+        library.sqlite3_uri_parameter.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
         library.sqlite3_uri_parameter.restype = ctypes.c_char_p
         base = library.sqlite3_vfs_find(None)
         if (
@@ -113,12 +151,19 @@ def _register_anchored_vfs() -> None:
         vfs.name = _VFS_NAME
         vfs.next = None
         open_type = ctypes.CFUNCTYPE(
-            ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p,
-            ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.c_void_p,
         )
         full_type = ctypes.CFUNCTYPE(
-            ctypes.c_int, ctypes.c_void_p, ctypes.c_char_p,
-            ctypes.c_int, ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.c_void_p,
+            ctypes.c_char_p,
+            ctypes.c_int,
+            ctypes.c_void_p,
         )
         original_open = open_type(vfs.open)
 
@@ -129,9 +174,7 @@ def _register_anchored_vfs() -> None:
             )
             if result != 0 or not flags & 0x00000100:
                 return result
-            opened = ctypes.cast(
-                file_ptr, ctypes.POINTER(_UnixSqliteFile)
-            ).contents
+            opened = ctypes.cast(file_ptr, ctypes.POINTER(_UnixSqliteFile)).contents
             pinned = library.sqlite3_uri_parameter(name, b"peach_fd")
             try:
                 if (
@@ -142,9 +185,7 @@ def _register_anchored_vfs() -> None:
                     raise ValueError("Invalid SQLite database file")
                 expected = os.fstat(int(pinned))
                 actual = os.fstat(opened.descriptor)
-                if (expected.st_dev, expected.st_ino) != (
-                    actual.st_dev, actual.st_ino
-                ):
+                if (expected.st_dev, expected.st_ino) != (actual.st_dev, actual.st_ino):
                     raise ValueError("SQLite opened a different database")
             except (OSError, ValueError):
                 methods = ctypes.cast(
@@ -162,9 +203,7 @@ def _register_anchored_vfs() -> None:
         def anchored_full_path(vfs_ptr, name, size, output):
             if (
                 name is None
-                or not re.fullmatch(
-                    rb"/proc/self/fd/[0-9]+/state\.sqlite3", name
-                )
+                or not re.fullmatch(rb"/proc/self/fd/[0-9]+/state\.sqlite3", name)
                 or len(name) + 1 > size
             ):
                 return 14  # SQLITE_CANTOPEN
@@ -186,13 +225,17 @@ def _register_anchored_vfs() -> None:
                 root = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
                 try:
                     database_fd = os.open(
-                        "state.sqlite3", os.O_RDWR | os.O_CREAT | os.O_EXCL,
-                        0o600, dir_fd=root,
+                        "state.sqlite3",
+                        os.O_RDWR | os.O_CREAT | os.O_EXCL,
+                        0o600,
+                        dir_fd=root,
                     )
                     try:
                         other_fd = os.open(
-                            "other.sqlite3", os.O_RDWR | os.O_CREAT | os.O_EXCL,
-                            0o600, dir_fd=root,
+                            "other.sqlite3",
+                            os.O_RDWR | os.O_CREAT | os.O_EXCL,
+                            0o600,
+                            dir_fd=root,
                         )
                         try:
                             uri = (
@@ -200,9 +243,9 @@ def _register_anchored_vfs() -> None:
                                 f"?mode=rw&vfs={_VFS_NAME.decode('ascii')}"
                                 f"&peach_fd="
                             )
-                            with closing(sqlite3.connect(
-                                uri + str(database_fd), uri=True
-                            )):
+                            with closing(
+                                sqlite3.connect(uri + str(database_fd), uri=True)
+                            ):
                                 pass
                             try:
                                 unexpected = sqlite3.connect(
@@ -225,13 +268,15 @@ def _register_anchored_vfs() -> None:
             library.sqlite3_vfs_unregister(ctypes.byref(vfs))
             raise
         _anchored_vfs = (
-            library, vfs, original_open, open_no_follow, anchored_full_path
+            library,
+            vfs,
+            original_open,
+            open_no_follow,
+            anchored_full_path,
         )
 
 
-_TERMINAL_RUN_STAGES = frozenset(
-    {"completed", "ended", "cancelled", "terminated"}
-)
+_TERMINAL_RUN_STAGES = frozenset({"completed", "ended", "cancelled", "terminated"})
 _TERMINAL_RUN_EVENTS = frozenset(
     {
         "run_completed",
@@ -259,6 +304,15 @@ RunEndTimeError = InvalidRunEndTimeError
 RunEvidenceMismatchError = RawEvidenceMismatchError
 StaleRunEvidenceError = RawEvidenceMismatchError
 EndedRunConflictError = RunLifecycleConflictError
+
+
+def _require_canonical_stage(stage: str) -> str:
+    """Require lifecycle stages to be trimmed lowercase strings."""
+    if not isinstance(stage, str) or not stage or stage != stage.strip().lower():
+        raise RunLifecycleConflictError(
+            "Lifecycle stages must be canonical lowercase strings"
+        )
+    return stage
 
 
 @dataclass(frozen=True)
@@ -323,14 +377,14 @@ class StateStore:
         """Open or initialize the store at ``directory``."""
         directory, self._directory_fd = _open_private_directory(directory)
         self._database = directory / "state.sqlite3"
-        self._directory_finalizer = weakref.finalize(
-            self, os.close, self._directory_fd
-        )
+        self._directory_finalizer = weakref.finalize(self, os.close, self._directory_fd)
         # Open the root first so a later path substitution cannot redirect
         # database creation or validation to a different directory.
         descriptor = os.open(
-            "state.sqlite3", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW,
-            0o600, dir_fd=self._directory_fd,
+            "state.sqlite3",
+            os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW,
+            0o600,
+            dir_fd=self._directory_fd,
         )
         try:
             root_metadata = os.fstat(self._directory_fd)
@@ -368,10 +422,11 @@ class StateStore:
             ).fetchone()
         if row is None:
             return None
+        stage = _require_canonical_stage(row["stage"])
         return RunState(
             run_id=row["run_id"],
             version=row["version"],
-            stage=row["stage"],
+            stage=stage,
             ended=bool(row["ended"]),
             ended_at=row["ended_at"],
             resumable=bool(row["resumable"]),
@@ -505,9 +560,7 @@ class StateStore:
             for row in rows
         ]
 
-    def _register_raw_artifact_record(
-        self, record: dict[str, object]
-    ) -> None:
+    def _register_raw_artifact_record(self, record: dict[str, object]) -> None:
         """Atomically register or replay-verify raw-log evidence."""
         digest = record.get("digest")
         run_id = record.get("run_id")
@@ -524,8 +577,7 @@ class StateStore:
         with self._connect() as database, database:
             database.execute("BEGIN IMMEDIATE")
             existing = database.execute(
-                "SELECT run_id, attempt_id FROM raw_artifacts "
-                "WHERE digest = ?",
+                "SELECT run_id, attempt_id FROM raw_artifacts WHERE digest = ?",
                 (digest,),
             ).fetchone()
             if existing is not None:
@@ -603,9 +655,7 @@ class StateStore:
             for row in rows
         ]
 
-    def _register_raw_copy_record(
-        self, record: dict[str, object]
-    ) -> None:
+    def _register_raw_copy_record(self, record: dict[str, object]) -> None:
         """Durably record a pending or completed managed raw copy."""
         copy_id = record.get("copy_id")
         digest = record.get("digest")
@@ -659,13 +709,10 @@ class StateStore:
             if existing is not None and (
                 existing["created_at"] != created_at
                 or existing["removed_at"] is not None
-                or existing["status"] not in {
-                    "pending", "complete", "rollback_pending"
-                }
+                or existing["status"] not in {"pending", "complete", "rollback_pending"}
             ):
                 raise RawEvidenceMismatchError(
-                    f"Mismatched lifecycle metadata for managed copy "
-                    f"{copy_id}"
+                    f"Mismatched lifecycle metadata for managed copy {copy_id}"
                 )
             database.execute(
                 """INSERT INTO raw_copies (
@@ -691,16 +738,14 @@ class StateStore:
         run_id = record.get("run_id")
         timestamp = record.get("timestamp")
         if not all(
-            isinstance(value, str)
-            for value in (status, digest, run_id, timestamp)
+            isinstance(value, str) for value in (status, digest, run_id, timestamp)
         ):
             raise RawEvidenceMismatchError("Invalid raw cleanup evidence")
         with self._connect() as database, database:
             database.execute("BEGIN IMMEDIATE")
             if status == "pending":
                 database.execute(
-                    "UPDATE raw_artifacts SET expired = 1 "
-                    "WHERE digest = ?",
+                    "UPDATE raw_artifacts SET expired = 1 WHERE digest = ?",
                     (digest,),
                 )
                 copy_ids = record.get("copy_ids", ())
@@ -708,9 +753,7 @@ class StateStore:
                     database.execute(
                         "UPDATE raw_copies SET status = 'pending_cleanup' "
                         "WHERE copy_id IN "
-                        "("
-                        + ",".join("?" for _ in copy_ids)
-                        + ")",
+                        "(" + ",".join("?" for _ in copy_ids) + ")",
                         tuple(copy_ids),
                     )
                 database.execute(
@@ -748,9 +791,7 @@ class StateStore:
                     (digest, run_id, timestamp),
                 )
             else:
-                raise RawEvidenceMismatchError(
-                    f"Unknown raw cleanup status: {status}"
-                )
+                raise RawEvidenceMismatchError(f"Unknown raw cleanup status: {status}")
 
     def publish_raw(
         self,
@@ -852,10 +893,8 @@ class StateStore:
         conflicting timestamp raises ``StateConflictError`` instead of
         rewriting the durable run history.
         """
-        if (
-            not isinstance(stage, str)
-            or stage.strip().lower() not in _TERMINAL_RUN_STAGES
-        ):
+        stage = _require_canonical_stage(stage)
+        if stage not in _TERMINAL_RUN_STAGES:
             raise RunLifecycleConflictError(
                 f"Run end stage must be terminal: {stage!r}"
             )
@@ -863,6 +902,7 @@ class StateStore:
             raise ValueError("Use one of ended_at or end_time")
         supplied = end_time if end_time is not None else ended_at
         normalized = utc_timestamp(supplied)
+        evidence = tuple(evidence)
         normalized_end = parse_utc_timestamp(normalized)
         if normalized_end > datetime.now(UTC):
             raise InvalidRunEndTimeError(
@@ -871,17 +911,14 @@ class StateStore:
         state = self.get_state(run_id)
         if state is None:
             raise RunNotFoundError(f"Run does not exist: {run_id}")
+        history = self.audit_events(run_id)
+        self._validate_lifecycle_source(run_id, state, history, actor)
         if state.ended:
             with self.artifacts.lifecycle_lock() as registry:
                 state = self.get_state(run_id)
                 if state is None:
                     raise RunNotFoundError(f"Run does not exist: {run_id}")
                 if state.ended:
-                    self._sync_lifecycle_from_state_locked(
-                        registry,
-                        run_id,
-                        state,
-                    )
                     if state.ended_at is None:
                         raise InvalidRunEndTimeError(
                             f"Ended run {run_id} has no end time"
@@ -890,26 +927,45 @@ class StateStore:
                     parsed_existing = parse_utc_timestamp(existing)
                     if parsed_existing > datetime.now(UTC):
                         raise InvalidRunEndTimeError(
-                            f"Ended run {run_id} has a future end time: "
-                            f"{existing}"
+                            f"Ended run {run_id} has a future end time: {existing}"
                         )
                     if supplied is not None and existing != normalized:
                         raise StateConflictError(
                             f"Run {run_id} already ended at {existing}"
                         )
                     history = self.audit_events(run_id)
-                    for event in reversed(history):
-                        if event.event_type == "run_ended":
-                            return event
-                    raise StateConflictError(
-                        f"Run {run_id} is ended without its audit event"
-                    )
+                    self._validate_lifecycle_source(run_id, state, history, actor)
+                    event = history[-1]
+                    if event.event_type != "run_ended":
+                        raise StateConflictError(
+                            f"Run {run_id} is ended without a final run_ended event"
+                        )
+                    if event.stage != stage:
+                        raise StateConflictError(
+                            f"Run {run_id} already ended at stage {event.stage!r}"
+                        )
+                    if expected_version is not None and expected_version != (
+                        event.version - 1
+                    ):
+                        raise StateConflictError(
+                            f"Run {run_id} ended from version {event.version - 1}, "
+                            f"not {expected_version}"
+                        )
+                    if command_id is not None and event.command_id != command_id:
+                        raise StateConflictError(
+                            f"Run {run_id} was ended by another command"
+                        )
+                    if event.evidence != evidence:
+                        raise StateConflictError(
+                            f"Run {run_id} end retry evidence differs from its "
+                            "committed transition"
+                        )
+                    self._sync_lifecycle_from_state_locked(registry, run_id, state)
+                    return event
         version = state.version if expected_version is None else expected_version
 
         stable_command = (
-            command_id
-            if command_id is not None
-            else f"end-run:{run_id}:{normalized}"
+            command_id if command_id is not None else f"end-run:{run_id}:{normalized}"
         )
         return self.transition(
             run_id,
@@ -939,6 +995,67 @@ class StateStore:
 
     record_run_end = set_run_end_time
 
+    @staticmethod
+    def _validate_lifecycle_source(
+        run_id: str,
+        state: RunState,
+        history: tuple[AuditEvent, ...],
+        actor: str,
+    ) -> None:
+        """Require a consistent event history and the original runner identity."""
+        if (
+            not history
+            or history[0].event_type != "run_started"
+            or history[0].version != 1
+            or history[-1].version != state.version
+            or history[-1].stage != state.stage
+            or any(
+                not isinstance(event.stage, str)
+                or event.stage != event.stage.strip().lower()
+                for event in history
+            )
+        ):
+            raise RunLifecycleConflictError(
+                f"Run {run_id} has an inconsistent lifecycle history"
+            )
+        if actor != history[0].actor:
+            raise RunLifecycleConflictError(
+                f"Lifecycle actor must match run_started actor {history[0].actor!r}"
+            )
+        latest = history[-1]
+        terminal_history = (
+            latest.stage in _TERMINAL_RUN_STAGES
+            or latest.event_type in _TERMINAL_RUN_EVENTS
+        )
+        if state.ended:
+            try:
+                ended_at = (
+                    parse_utc_timestamp(state.ended_at)
+                    if state.ended_at is not None
+                    else None
+                )
+            except InvalidRunEndTimeError as error:
+                raise RunLifecycleConflictError(
+                    f"Ended run {run_id} has an invalid authoritative end time"
+                ) from error
+            if (
+                ended_at is None
+                or ended_at > datetime.now(UTC)
+                or state.resumable
+                or not terminal_history
+                or latest.event_type != "run_ended"
+                or latest.stage not in _TERMINAL_RUN_STAGES
+                or latest.timestamp != ended_at.isoformat()
+                or state.ended_at != ended_at.isoformat()
+            ):
+                raise RunLifecycleConflictError(
+                    f"Ended run {run_id} has contradictory lifecycle history"
+                )
+        elif state.ended_at is not None or not state.resumable or terminal_history:
+            raise RunLifecycleConflictError(
+                f"Active run {run_id} has contradictory lifecycle history"
+            )
+
     def mark_run_resumable(
         self,
         run_id: str,
@@ -949,10 +1066,22 @@ class StateStore:
         actor: str = "runner",
         evidence: Sequence[str] = (),
     ) -> AuditEvent:
-        """Mark an active run resumable without reopening an ended run."""
+        """Move a run into a held stage without reopening an ended run.
+
+        This is a pause/checkpoint operation only. Active stages can be
+        restored only through :meth:`resume_run`, which verifies the current
+        held state and commits a distinct active-resume transition.
+        """
+        stage = _require_canonical_stage(stage)
+        if stage not in _HELD_RUN_STAGES:
+            raise RunLifecycleConflictError(
+                "A resumable checkpoint must use a held lifecycle stage"
+            )
+        evidence = tuple(evidence)
         state = self.get_state(run_id)
         if state is None:
             raise RunNotFoundError(f"Run does not exist: {run_id}")
+        self._validate_lifecycle_source(run_id, state, self.audit_events(run_id), actor)
         if state.ended:
             raise RunLifecycleConflictError(
                 f"Ended run {run_id} cannot become resumable"
@@ -963,6 +1092,8 @@ class StateStore:
                 state = self.get_state(run_id)
                 if state is None:
                     raise RunNotFoundError(f"Run does not exist: {run_id}")
+                history = self.audit_events(run_id)
+                self._validate_lifecycle_source(run_id, state, history, actor)
                 if state.ended:
                     raise RunLifecycleConflictError(
                         f"Ended run {run_id} cannot become resumable"
@@ -973,34 +1104,152 @@ class StateStore:
                         run_id,
                         state,
                     )
-                    history = self.audit_events(run_id)
                     for event in reversed(history):
-                        if event.event_type == "run_resumed":
-                            return event
+                        if (
+                            event.event_type == "run_resumed"
+                            and event.stage == stage
+                            and event.version == state.version
+                        ):
+                            retry_version = (
+                                event.version - 1
+                                if expected_version is None
+                                else expected_version
+                            )
+                            retry_command = (
+                                command_id
+                                if command_id is not None
+                                else f"resume-run:{run_id}:{retry_version + 1}"
+                            )
+                            if (
+                                retry_version == event.version - 1
+                                and event.actor == actor
+                                and event.command_id == retry_command
+                                and event.evidence == evidence
+                            ):
+                                return event
+                            raise StateConflictError(
+                                f"Run {run_id} pause retry differs from its "
+                                "committed transition"
+                            )
                 version = (
-                    state.version
-                    if expected_version is None
-                    else expected_version
+                    state.version if expected_version is None else expected_version
                 )
         stable_command = (
             command_id
             if command_id is not None
             else f"resume-run:{run_id}:{version + 1}"
         )
-        return self.transition(
-            run_id,
-            expected_version=version,
-            stage=stage,
-            command_id=stable_command,
-            actor=actor,
-            event_type="run_resumed",
-            evidence=evidence,
-            ended=False,
-            ended_at=None,
-            resumable=True,
-        )
+        with self.artifacts.lifecycle_lock() as registry:
+            self._sync_lifecycle_from_state_locked(registry, run_id)
+            return self._transition_impl(
+                run_id,
+                expected_version=version,
+                stage=stage,
+                command_id=stable_command,
+                actor=actor,
+                event_type="run_resumed",
+                evidence=evidence,
+                ended=False,
+                ended_at=None,
+                resumable=True,
+                _lifecycle_registry=registry,
+                _held_pause_authorized=True,
+            )
 
-    resume_run = mark_run_resumable
+    def resume_run(
+        self,
+        run_id: str,
+        *,
+        expected_version: int,
+        stage: str = "ready",
+        command_id: str,
+        actor: str = "runner",
+        evidence: Sequence[str] = (),
+    ) -> AuditEvent:
+        """Persist a distinct transition from a held stage to active work.
+
+        Resume requires the exact state version and an existing non-ended run
+        currently in a held lifecycle stage. The target must equal the exact
+        active stage persisted immediately before the held checkpoint. The
+        resulting ``run_resumed`` event records that stage, so decision gates
+        can distinguish a real resume from a resumable pause marker.
+
+        Args:
+            run_id: The run whose held state is being resumed.
+            expected_version: The state version observed before resuming.
+            stage: Active stage to restore after the durable resume event.
+            command_id: Unique idempotency key for this resume transition.
+            actor: Authenticated runner responsible for the resume.
+            evidence: Optional durable evidence references for the transition.
+
+        Returns:
+            The committed ``run_resumed`` audit event.
+
+        Raises:
+            RunNotFoundError: If the run does not exist.
+            RunLifecycleConflictError: If the run is ended, not held, or the
+                requested stage differs from the persisted checkpoint.
+            StateConflictError: If the state version changed before resuming.
+        """
+        stage = _require_canonical_stage(stage)
+        state = self.get_state(run_id)
+        if state is None:
+            raise RunNotFoundError(f"Run does not exist: {run_id}")
+        if state.version != expected_version:
+            raise StateConflictError(
+                f"Run {run_id} is at version {state.version}, "
+                f"expected {expected_version}"
+            )
+        if state.ended:
+            raise RunLifecycleConflictError(f"Ended run {run_id} cannot be resumed")
+        if state.stage not in _HELD_RUN_STAGES:
+            raise RunLifecycleConflictError(f"Run {run_id} is not in a held stage")
+        if stage not in _ACTIVE_RESUME_STAGES:
+            raise RunLifecycleConflictError(
+                f"Resume target is not an active decision stage: {stage}"
+            )
+        with self.artifacts.lifecycle_lock() as registry:
+            self._sync_lifecycle_from_state_locked(registry, run_id)
+            history = self.audit_events(run_id)
+            if (
+                not history
+                or history[0].event_type != "run_started"
+                or history[-1].version != state.version
+                or history[-1].stage != state.stage
+            ):
+                raise RunLifecycleConflictError(
+                    "Run history does not match the held resume checkpoint"
+                )
+            if actor != history[0].actor:
+                raise RunLifecycleConflictError(
+                    "Only the configured runner may resume this run"
+                )
+            checkpoint_stage = next(
+                (
+                    event.stage
+                    for event in reversed(history)
+                    if event.stage in _ACTIVE_RESUME_STAGES
+                ),
+                None,
+            )
+            if stage != checkpoint_stage:
+                raise RunLifecycleConflictError(
+                    "Resume target does not match the persisted held checkpoint"
+                )
+            return self._transition_impl(
+                run_id,
+                expected_version=expected_version,
+                stage=stage,
+                command_id=command_id,
+                actor=actor,
+                event_type="run_resumed",
+                evidence=evidence,
+                ended=False,
+                resumable=True,
+                _lifecycle_registry=registry,
+                _active_resume_authorized=True,
+            )
+
     pause_run = mark_run_resumable
     mark_run_stopped = mark_run_resumable
 
@@ -1018,15 +1267,43 @@ class StateStore:
         ended: bool | None = None,
         ended_at: datetime | str | None = None,
         resumable: bool | None = None,
+        before_commit: Callable[[], None] | None = None,
     ) -> AuditEvent:
-        """Commit a transition, optionally under the lifecycle/copy lock."""
-        normalized_stage = stage.strip().lower()
+        """Commit a transition, optionally validating external state in SQLite.
+
+        ``before_commit`` runs after version and evidence checks while the
+        SQLite write transaction is open. Raising from it rolls back the state
+        and audit event together.
+        """
+        if before_commit is not None and not callable(before_commit):
+            raise TypeError("before_commit must be callable")
+        stage = _require_canonical_stage(stage)
+        normalized_stage = stage
+        if event_type == "run_resumed" and normalized_stage in _ACTIVE_RESUME_STAGES:
+            raise RunLifecycleConflictError(
+                "Use resume_run to restore an active lifecycle stage"
+            )
+        if event_type == "run_resumed" and normalized_stage in _HELD_RUN_STAGES:
+            raise RunLifecycleConflictError(
+                "Use mark_run_resumable to record a held checkpoint"
+            )
+        if (
+            event_type == "run_resumed"
+            and normalized_stage not in _ACTIVE_RESUME_STAGES
+        ):
+            raise RunLifecycleConflictError(
+                "A resume event must target an active stage or held checkpoint"
+            )
         terminal_stage = normalized_stage in {
             "completed",
             "ended",
             "cancelled",
             "terminated",
         }
+        if terminal_stage and event_type != "run_ended":
+            raise RunLifecycleConflictError(
+                "Terminal lifecycle stages must use the run_ended event"
+            )
         resumable_stage = normalized_stage in {
             "paused",
             "waiting",
@@ -1058,6 +1335,7 @@ class StateStore:
                     ended=ended,
                     ended_at=ended_at,
                     resumable=resumable,
+                    before_commit=before_commit,
                     _lifecycle_registry=registry,
                 )
         return self._transition_impl(
@@ -1072,6 +1350,7 @@ class StateStore:
             ended=ended,
             ended_at=ended_at,
             resumable=resumable,
+            before_commit=before_commit,
             _lifecycle_registry=None,
         )
 
@@ -1100,8 +1379,7 @@ class StateStore:
                 and sidecar.get("ended_at") == authoritative.ended_at
                 and sidecar.get("resumable") == authoritative.resumable
                 and isinstance(sidecar.get("stage"), str)
-                and sidecar["stage"].strip().lower()
-                == authoritative.stage.strip().lower()
+                and sidecar["stage"] == authoritative.stage
             ):
                 return
         self.artifacts.set_run_lifecycle_locked(
@@ -1127,7 +1405,10 @@ class StateStore:
         ended: bool | None = None,
         ended_at: datetime | str | None = None,
         resumable: bool | None = None,
+        before_commit: Callable[[], None] | None = None,
         _lifecycle_registry: dict[str, object] | None = None,
+        _active_resume_authorized: bool = False,
+        _held_pause_authorized: bool = False,
     ) -> AuditEvent:
         """Commit a state change and event. Version zero creates a run.
 
@@ -1143,11 +1424,30 @@ class StateStore:
         if expected_version < 0:
             raise ValueError("Expected state version must be nonnegative")
         if not all((run_id, stage, command_id, actor, event_type)):
-            raise ValueError(
-                "Run, stage, command, actor and event type are required"
-            )
+            raise ValueError("Run, stage, command, actor and event type are required")
+        if before_commit is not None and not callable(before_commit):
+            raise TypeError("before_commit must be callable")
         digests = tuple(evidence)
-        normalized_stage = stage.strip().lower()
+        stage = _require_canonical_stage(stage)
+        normalized_stage = stage
+        active_resume = (
+            event_type == "run_resumed" and normalized_stage in _ACTIVE_RESUME_STAGES
+        )
+        held_pause = (
+            event_type == "run_resumed" and normalized_stage in _HELD_RUN_STAGES
+        )
+        if event_type == "run_resumed" and not (active_resume or held_pause):
+            raise RunLifecycleConflictError(
+                "A resume event must target an active stage or held checkpoint"
+            )
+        if active_resume != _active_resume_authorized:
+            raise RunLifecycleConflictError(
+                "Active resume transitions must use StateStore.resume_run"
+            )
+        if held_pause != _held_pause_authorized:
+            raise RunLifecycleConflictError(
+                "Held checkpoints must use StateStore.mark_run_resumable"
+            )
         terminal_stage = normalized_stage in {
             "completed",
             "ended",
@@ -1184,22 +1484,17 @@ class StateStore:
                 f"Resumable stage {stage} contradicts resumable=False"
             )
         lifecycle_changed = (
-            ended is not None
-            or ended_at is not None
-            or resumable is not None
+            ended is not None or ended_at is not None or resumable is not None
         )
         sync_lifecycle = lifecycle_changed or terminal_stage or resumable_stage
         lifecycle_ended = ended
         lifecycle_resumable = resumable
-        lifecycle_ended_at = (
-            utc_timestamp(ended_at) if ended_at is not None else None
-        )
+        lifecycle_ended_at = utc_timestamp(ended_at) if ended_at is not None else None
         if lifecycle_ended_at is not None:
             parsed_lifecycle_end = parse_utc_timestamp(lifecycle_ended_at)
             if parsed_lifecycle_end > datetime.now(UTC):
                 raise InvalidRunEndTimeError(
-                    f"Run end time cannot be in the future: "
-                    f"{lifecycle_ended_at}"
+                    f"Run end time cannot be in the future: {lifecycle_ended_at}"
                 )
         if ended_at is not None:
             lifecycle_ended = True
@@ -1224,6 +1519,10 @@ class StateStore:
             lifecycle_ended = False
             lifecycle_ended_at = None
             lifecycle_resumable = True
+        if event_type == "run_ended" and lifecycle_ended_at is None:
+            raise InvalidRunEndTimeError(
+                f"Run end event for {run_id} requires an authoritative timestamp"
+            )
         with self._connect() as database, database:
             # Acquire the write reservation before checking the command and
             # version, so another writer cannot change them between checks.
@@ -1240,18 +1539,88 @@ class StateStore:
                 (run_id,),
             ).fetchone()
             version = current["version"] if current is not None else 0
-            if (
-                current is not None
-                and bool(current["ended"])
-                and not terminal_stage
-            ):
+            current_stage = (
+                _require_canonical_stage(current["stage"])
+                if current is not None
+                else None
+            )
+            if event_type == "run_ended":
+                history = database.execute(
+                    """SELECT version, stage, event_type, actor
+                       FROM audit_events WHERE run_id = ? ORDER BY version""",
+                    (run_id,),
+                ).fetchall()
+                if (
+                    current is None
+                    or bool(current["ended"])
+                    or not history
+                    or history[0]["version"] != 1
+                    or history[0]["event_type"] != "run_started"
+                    or tuple(row["version"] for row in history)
+                    != tuple(range(1, len(history) + 1))
+                    or history[-1]["version"] != current["version"]
+                    or history[-1]["stage"] != current_stage
+                    or current_stage in _TERMINAL_RUN_STAGES
+                    or history[-1]["event_type"] in _TERMINAL_RUN_EVENTS
+                ):
+                    raise RunLifecycleConflictError(
+                        f"Run {run_id} cannot end from an ended or inconsistent state"
+                    )
+                for row in history:
+                    _require_canonical_stage(row["stage"])
+                if actor != history[0]["actor"]:
+                    raise RunLifecycleConflictError(
+                        "Run end actor must match the durable run_started actor"
+                    )
+            if held_pause:
+                history = database.execute(
+                    """SELECT version, stage, event_type, actor
+                       FROM audit_events WHERE run_id = ? ORDER BY version""",
+                    (run_id,),
+                ).fetchall()
+                if (
+                    current is None
+                    or not history
+                    or history[0]["version"] != 1
+                    or history[0]["event_type"] != "run_started"
+                    or tuple(row["version"] for row in history)
+                    != tuple(range(1, len(history) + 1))
+                    or history[-1]["version"] != current["version"]
+                    or history[-1]["stage"] != current_stage
+                ):
+                    raise RunLifecycleConflictError(
+                        f"Run {run_id} cannot pause from inconsistent history"
+                    )
+                for row in history:
+                    _require_canonical_stage(row["stage"])
+                if actor != history[0]["actor"]:
+                    raise RunLifecycleConflictError(
+                        "Pause actor must match the durable run_started actor"
+                    )
+            if current is not None and bool(current["ended"]) and not terminal_stage:
                 raise RunLifecycleConflictError(
                     f"Ended run {run_id} must remain in a terminal stage"
                 )
             if version != expected_version:
                 raise StateConflictError(
-                    f"Run {run_id} is at version {version}, "
-                    f"expected {expected_version}"
+                    f"Run {run_id} is at version {version}, expected {expected_version}"
+                )
+            decision_transition = _DECISION_LIFECYCLE_TRANSITIONS.get(event_type)
+            if decision_transition is not None:
+                expected_stage, allowed_sources = decision_transition
+                if (
+                    normalized_stage != expected_stage
+                    or current_stage not in allowed_sources
+                ):
+                    raise RunLifecycleConflictError(
+                        f"Decision event {event_type!r} cannot transition from "
+                        f"{current_stage!r} to {normalized_stage!r}"
+                    )
+            if _active_resume_authorized and (
+                current is None or current_stage not in _HELD_RUN_STAGES
+            ):
+                raise RunLifecycleConflictError(
+                    "An active resume must follow a held lifecycle stage"
                 )
             if sync_lifecycle and current is not None:
                 current_ended = bool(current["ended"])
@@ -1335,6 +1704,8 @@ class StateStore:
                     run_id=run_id,
                     attempt_id=attempt_id,
                 )
+            if before_commit is not None:
+                before_commit()
 
             event = AuditEvent(
                 run_id=run_id,
@@ -1343,7 +1714,11 @@ class StateStore:
                 command_id=command_id,
                 actor=actor,
                 event_type=event_type,
-                timestamp=datetime.now(UTC).isoformat(),
+                timestamp=(
+                    lifecycle_ended_at
+                    if event_type == "run_ended"
+                    else datetime.now(UTC).isoformat()
+                ),
                 attempt_id=attempt_id,
                 evidence=digests,
             )
@@ -1405,9 +1780,15 @@ class StateStore:
                     timestamp, attempt_id, evidence
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
-                    event.run_id, event.version, event.stage, event.command_id,
-                    event.actor, event.event_type, event.timestamp,
-                    event.attempt_id, json.dumps(event.evidence),
+                    event.run_id,
+                    event.version,
+                    event.stage,
+                    event.command_id,
+                    event.actor,
+                    event.event_type,
+                    event.timestamp,
+                    event.attempt_id,
+                    json.dumps(event.evidence),
                 ),
             )
         committed_state = self.get_state(run_id)
@@ -1436,7 +1817,8 @@ class StateStore:
         """Open an existing database with explicit transaction control."""
         _register_anchored_vfs()
         descriptor = os.open(
-            "state.sqlite3", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+            "state.sqlite3",
+            os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
             dir_fd=self._directory_fd,
         )
         try:
@@ -1492,15 +1874,12 @@ class StateStore:
                         self._migrate_schema_v1(database)
                         version = _SCHEMA_VERSION
             if version != _SCHEMA_VERSION:
-                raise RuntimeError(
-                    f"Unsupported state schema version {version}"
-                )
+                raise RuntimeError(f"Unsupported state schema version {version}")
 
     def _migrate_schema_v1(self, database: sqlite3.Connection) -> None:
         """Replay-safe migration from state schema version one."""
         columns = {
-            row["name"]
-            for row in database.execute("PRAGMA table_info(run_state)")
+            row["name"] for row in database.execute("PRAGMA table_info(run_state)")
         }
         if "ended" not in columns:
             database.execute(
@@ -1509,9 +1888,7 @@ class StateStore:
                    CHECK (ended IN (0, 1))"""
             )
         if "ended_at" not in columns:
-            database.execute(
-                "ALTER TABLE run_state ADD COLUMN ended_at TEXT"
-            )
+            database.execute("ALTER TABLE run_state ADD COLUMN ended_at TEXT")
         if "resumable" not in columns:
             database.execute(
                 """ALTER TABLE run_state
@@ -1551,80 +1928,94 @@ class StateStore:
             )"""
         )
         run_rows = database.execute(
-            "SELECT run_id, stage FROM run_state"
+            "SELECT run_id, version, stage FROM run_state"
         ).fetchall()
         for run_row in run_rows:
             run_id = run_row["run_id"]
-            current_stage = str(run_row["stage"]).strip().lower()
-            terminal = current_stage in _TERMINAL_RUN_STAGES
+            run_version = run_row["version"]
+            current_stage = _require_canonical_stage(run_row["stage"])
 
             event_rows = database.execute(
-                """SELECT stage, event_type, timestamp
+                """SELECT version, stage, event_type, timestamp, actor
                    FROM audit_events
                    WHERE run_id = ?
                    ORDER BY version DESC""",
                 (run_id,),
             ).fetchall()
-            terminal_event_rows: list[sqlite3.Row] = []
-            latest_event_is_terminal = False
-            if event_rows:
-                latest_event = event_rows[0]
-                latest_stage = str(latest_event["stage"]).strip().lower()
-                latest_event_type = str(
-                    latest_event["event_type"]
-                ).strip().lower()
-                latest_event_is_terminal = (
-                    latest_stage in _TERMINAL_RUN_STAGES
-                    or latest_event_type in _TERMINAL_RUN_EVENTS
+            for event_row in event_rows:
+                _require_canonical_stage(event_row["stage"])
+            terminal_event_rows = [
+                event_row
+                for event_row in event_rows
+                if (
+                    event_row["stage"] in _TERMINAL_RUN_STAGES
+                    or event_row["event_type"] in _TERMINAL_RUN_EVENTS
                 )
-                terminal = terminal or latest_event_is_terminal
-
-                terminal_event_rows = [
-                    event_row
-                    for event_row in event_rows
-                    if (
-                        str(event_row["stage"]).strip().lower()
-                        in _TERMINAL_RUN_STAGES
-                        or str(event_row["event_type"]).strip().lower()
-                        in _TERMINAL_RUN_EVENTS
+            ]
+            terminal = current_stage in _TERMINAL_RUN_STAGES
+            if terminal or terminal_event_rows:
+                if len(terminal_event_rows) != 1:
+                    raise RunLifecycleConflictError(
+                        f"Run {run_id} requires exactly one terminal audit event"
                     )
+                authoritative = terminal_event_rows[0]
+                event_stage = authoritative["stage"]
+                event_type = authoritative["event_type"]
+                expected_stage = {
+                    "run_completed": "completed",
+                    "run_ended": event_stage,
+                    "run_cancelled": "cancelled",
+                    "run_terminated": "terminated",
+                }.get(event_type)
+                if (
+                    expected_stage not in _TERMINAL_RUN_STAGES
+                    or event_stage != expected_stage
+                    or current_stage != expected_stage
+                    or authoritative["version"] != run_version
+                    or not event_rows
+                    or event_rows[0]["version"] != run_version
+                    or tuple(row["version"] for row in reversed(event_rows))
+                    != tuple(range(1, run_version + 1))
+                ):
+                    raise RunLifecycleConflictError(
+                        f"Run {run_id} has inconsistent terminal audit evidence"
+                    )
+                start_events = [
+                    row for row in event_rows if row["event_type"] == "run_started"
                 ]
-                if terminal_event_rows:
-                    terminal = True
-
-            normalized_end: str | None = None
-            migration_stage = current_stage
-            if terminal:
-                if terminal_event_rows:
-                    authoritative = terminal_event_rows[0]
-                    event_stage = str(
-                        authoritative["stage"]
-                    ).strip().lower()
-                    event_type = str(
-                        authoritative["event_type"]
-                    ).strip().lower()
-                    if event_stage in _TERMINAL_RUN_STAGES:
-                        migration_stage = event_stage
-                    else:
-                        migration_stage = {
-                            "run_completed": "completed",
-                            "run_ended": "ended",
-                            "run_cancelled": "cancelled",
-                            "run_terminated": "terminated",
-                        }.get(event_type, "completed")
-                    timestamp = authoritative["timestamp"]
-                    if isinstance(timestamp, str) and timestamp:
-                        try:
-                            parsed = parse_utc_timestamp(timestamp)
-                        except InvalidRunEndTimeError:
-                            parsed = None
-                        if parsed is not None:
-                            if parsed > datetime.now(UTC):
-                                parsed = None
-                            else:
-                                normalized_end = parsed.isoformat()
-                elif current_stage in _TERMINAL_RUN_STAGES:
-                    migration_stage = current_stage
+                if (
+                    len(start_events) != 1
+                    or start_events[0]["version"] != 1
+                    or start_events[0]["stage"] != "ready"
+                    or not start_events[0]["actor"]
+                    or authoritative["actor"] != start_events[0]["actor"]
+                ):
+                    raise RunLifecycleConflictError(
+                        f"Run {run_id} has inconsistent terminal actor history"
+                    )
+                try:
+                    parsed_end = parse_utc_timestamp(authoritative["timestamp"])
+                except InvalidRunEndTimeError as error:
+                    raise InvalidRunEndTimeError(
+                        f"Run {run_id} has no trustworthy terminal timestamp"
+                    ) from error
+                if parsed_end > datetime.now(UTC):
+                    raise InvalidRunEndTimeError(
+                        f"Run {run_id} has a future terminal timestamp"
+                    )
+                normalized_end = parsed_end.isoformat()
+                migration_stage = expected_stage
+                database.execute(
+                    """UPDATE audit_events
+                       SET stage = ?, event_type = 'run_ended', timestamp = ?
+                       WHERE run_id = ? AND version = ?""",
+                    (
+                        migration_stage,
+                        normalized_end,
+                        run_id,
+                        authoritative["version"],
+                    ),
+                )
                 database.execute(
                     """UPDATE run_state
                        SET stage = ?, ended = 1, ended_at = ?,
@@ -1643,9 +2034,7 @@ class StateStore:
 
     def _create_schema(self, database: sqlite3.Connection) -> None:
         """Create version two inside the caller's transaction."""
-        existing = database.execute(
-            "SELECT 1 FROM sqlite_schema LIMIT 1"
-        ).fetchone()
+        existing = database.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone()
         if existing is not None:
             raise RuntimeError("Cannot initialize nonempty unversioned state")
         # The current state is separate from the ordered event history.

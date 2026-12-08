@@ -27,3 +27,21 @@
   a ready-to-use prompt for the responsible agent.
 - Do not execute the next task without explicit authorization.
 - Do not repeat completed reviews without material justification.
+
+## Active Implementation Workflow
+
+If `.reviews/EXECUTION_STATE.md` exists and indicates
+an active implementation workflow:
+
+- Read `.reviews/WORKFLOW.md` and
+  `.reviews/EXECUTION_STATE.md` before continuing work.
+- Treat WORKFLOW.md as the authoritative workflow
+  instructions for the active task.
+- Resume from the last recorded execution state.
+- Re-read these files after context compaction or
+  session interruption.
+- Re-read the workflow before each independent review,
+  remediation cycle, and implementation step transition.
+- Never rely solely on conversation history.
+- Never bypass quality gates or reset review counters.
+- Update execution state at every workflow checkpoint.

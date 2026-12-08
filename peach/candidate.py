@@ -24,10 +24,11 @@ import json
 import os
 import re
 import stat
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Callable, Literal
 
 from .artifacts import ArtifactStore
 from .workspace import (
@@ -93,7 +94,12 @@ class CandidateFile:
 
 @dataclass(frozen=True)
 class CandidateSeal:
-    """Public summary of a content-addressed candidate seal."""
+    """Public summary of a seal, including its exact workspace identity.
+
+    ``workspace_identity_digest`` is derived from the canonical root, Git
+    directory and common-directory paths and inode identities persisted in the
+    seal. Evaluation records retain the same digest for historical replay.
+    """
 
     digest: str
     base_commit: str
@@ -101,6 +107,7 @@ class CandidateSeal:
     included_paths: tuple[str, ...]
     authorized_uses: tuple[CandidateUse, ...]
     files: tuple[CandidateFile, ...]
+    workspace_identity_digest: str
 
 
 @dataclass(frozen=True)
@@ -605,6 +612,23 @@ def _workspace_document(workspace: ManagedWorkspace) -> dict[str, object]:
     }
 
 
+def workspace_identity_digest(workspace: ManagedWorkspace) -> str:
+    """Return the SHA-256 of a canonical managed-workspace identity record.
+
+    Args:
+        workspace: The admitted managed linked worktree.
+
+    Returns:
+        A lowercase SHA-256 digest of its root and Git-directory identities.
+
+    Raises:
+        TypeError: If ``workspace`` is not a managed workspace.
+    """
+    if not isinstance(workspace, ManagedWorkspace):
+        raise TypeError("Expected a ManagedWorkspace")
+    return hashlib.sha256(_json_bytes(_workspace_document(workspace))).hexdigest()
+
+
 def _json_bytes(value: object) -> bytes:
     """Encode a deterministic UTF-8 JSON artifact."""
     return json.dumps(
@@ -744,6 +768,7 @@ def _parse_seal(
         tuple(included_paths),
         tuple(uses),
         tuple(parsed_files),
+        hashlib.sha256(_json_bytes(document["workspace"])).hexdigest(),
     )
     return seal, document
 
@@ -951,8 +976,13 @@ def seal_candidate(
 
 
 def load_candidate_seal(store: ArtifactStore, digest: str) -> CandidateSeal:
-    """Load a seal and verify its manifest and every referenced file blob."""
+    """Load an admitted seal and verify its manifest and every file blob.
+
+    Quarantined candidates are never returned as usable seals, including when
+    historical workflow records are replayed without the original worktree.
+    """
     seal, _ = _parse_seal(store, digest)
+    _ensure_not_quarantined(store, digest)
     return seal
 
 
@@ -1038,14 +1068,52 @@ def verify_candidate(
     seal, because it does not prove source drift. Paired observations run
     under the common Git-directory lock for cooperating workspace writers.
     """
+    with candidate_transaction_lock(store, candidate_digest, workspace) as recheck:
+        return recheck()
+
+
+@contextmanager
+def candidate_transaction_lock(
+    store: ArtifactStore,
+    candidate_digest: str,
+    workspace: ManagedWorkspace,
+) -> Iterator[Callable[[], CandidateSeal]]:
+    """Hold the common Git lock and yield a repeatable candidate check.
+
+    Callers that publish a decision use the returned check immediately before
+    their durable state transition. PEACH workspace writers share this lock;
+    uncoordinated source changes are detected by paired observations.
+
+    Args:
+        store: The private content-addressed artifact store.
+        candidate_digest: The exact candidate seal being admitted.
+        workspace: The worktree identity recorded by that seal.
+
+    Yields:
+        A callable that rechecks quarantine, workspace identity and source bytes.
+
+    Raises:
+        CandidateError: If the seal is invalid, quarantined or has drifted.
+        WorkspaceError: If the managed worktree cannot be locked or reopened.
+    """
     seal, document = _parse_seal(store, candidate_digest)
-    _ensure_not_quarantined(store, candidate_digest)
     _check_workspace_binding(document, workspace)
     with _locked(workspace.identity):
-        _ensure_not_quarantined(store, candidate_digest)
-        _verify_source(store, candidate_digest, document, workspace)
-        _ensure_not_quarantined(store, candidate_digest)
-    return seal
+        def recheck() -> CandidateSeal:
+            """Verify quarantine, identity and source while the lock is held."""
+            try:
+                workspace.verify()
+            except WorkspaceError as error:
+                raise CandidateWorkspaceMismatchError(
+                    "Managed workspace identity could not be verified"
+                ) from error
+            _ensure_not_quarantined(store, candidate_digest)
+            _verify_source(store, candidate_digest, document, workspace)
+            _ensure_not_quarantined(store, candidate_digest)
+            return seal
+
+        recheck()
+        yield recheck
 
 
 def _overlaps(first: Path, second: Path) -> bool:
