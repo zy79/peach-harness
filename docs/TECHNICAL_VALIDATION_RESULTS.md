@@ -4,11 +4,11 @@
 
 ## 1. 执行摘要
 
-**技术验证门槛 V-01、V-05、V-06 均 PASS；系统设计就绪状态待独立复评。** 独立需求审查的质量结论为 **PASS**，Owner 已通过 A-03 正式批准整稿。V-01 的 Codex 和 Copilot 合成请求、V-06 的进程及 guest power-cycle、V-05 的原生 sandbox 初始／可信目录／恢复边界均已有通过证据。系统设计须等独立就绪复评后再启动。[独立需求审查 §§13–16](REQUIREMENTS_INDEPENDENT_REVIEW.md#13-consolidated-actionable-findings) · [就绪评估](SYSTEM_DESIGN_READINESS.md)
+**原始设计阶段的 V-01、V-05、V-06 结果在各自记录范围内为 PASS；系统设计就绪状态曾待独立复评。** V-01 的旧 PASS 仅对应 2026-12-03 的 Codex 和 Copilot 合成请求。2026-12-08 的 IP-05E 当前 CLI 适用性是单独的资格判断：独立复审已对受监督 synthetic subscription pilot 判定 **PASS**；Copilot session 未提供 provider account ID、也没有 provider invoice，故 Owner Review 仍须明确接受该证据边界。独立需求审查的质量结论为 **PASS**，Owner 已通过 A-03 正式批准整稿。[独立需求审查 §§13–16](REQUIREMENTS_INDEPENDENT_REVIEW.md#13-consolidated-actionable-findings) · [就绪评估](SYSTEM_DESIGN_READINESS.md)
 
 | Validation ID | Assumption | Success Criteria | Observed Result | Verdict | Evidence | Remaining Issues | Blocks System Design |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| V-01 | 两个主力 Profile 的实际模型、档位、权益及计费符合要求 | 各一次受权合成请求，有可信运行时模型、档位、退出和用量证据 | Codex 和 Copilot 各完成一次订阅内合成请求。原生运行事件记录目标模型及档位，两个账号均显示订阅用量 | PASS | [V-01](#4-v-01-结果) · [Codex](#74-v-01-codex-订阅内合成请求) · [Copilot](#75-v-01-copilot-订阅内合成请求) | 账单明细未单独取得，运行前订阅有余额并记录同轮用量 | 否 |
+| V-01 | 两个主力 Profile 的实际模型、档位、权益及计费符合要求 | 各一次受权合成请求，有可信运行时模型、档位、退出和用量证据 | Codex 和 Copilot 各完成一次订阅内合成请求。原生运行事件记录目标模型及档位，两个账号均显示订阅用量 | PASS（仅限 2026-12-03 原始试验） | [V-01](#4-v-01-结果) · [Codex](#74-v-01-codex-订阅内合成请求) · [Copilot](#75-v-01-copilot-订阅内合成请求) | 未单独取得账单明细；IP-05E 当前 CLI 的适用性与本次账户/用量证据另行评估，见收尾结论 | 否 |
 | V-05 | 初始 Copilot Reviewer 在继承权限和工具启用时保持只读 | 从实际启用的权限路径读取准确候选，允许 scratch，候选／Git／无关位置均无越权写入，启动和适用恢复边界成立 | Copilot 1.0.118 原生 `--sandbox` 在显式可信目录和最大启用工具下通过：`view` 可读；Bash、子进程和 `apply_patch` 写入均被拒绝；scratch 可写；初始及精确恢复的保护文件哈希不变 | PASS | [V-05](#5-v-05-结果) · [外层隔离复现](#71-v-05-隔离探针) · [Copilot 实测](#76-v-05-copilot-reviewer-实测) · [原生 sandbox 与恢复](#78-v-05-copilot-原生-sandbox) · [可信目录实测](#711-v-05-原生-sandbox-在-peach-仓库路径下的实测) | 生产 launcher 必须复用已验证的用户级只读路径规则，并在每次初始／恢复调用显式启用 sandbox；配置不支持时必须停止 | 否 |
 | V-06 | 进程崩溃和身份变化时能阻止重复写入并安全协调 | 覆盖启动间隙、遗留子进程、PID 重用、重复启动、陈旧所有权和重启后协调，保留修改并防止误终止或盲目回放 | 两次本地探针覆盖崩溃、启动间隙、PID 身份拒绝、持锁及未持锁的脱离组 writer。Ubuntu 24.04.5 持久化 guest 经关机／启动后 boot ID 改变；记录转为 `needs_reconciliation`，无自动恢复或旧 writer 信号，候选仍保留 | PASS | [V-06](#6-v-06-结果) · [本地探针](#72-v-06-进程探针) · [真实 guest 重启](#77-v-06-真实-guest-重启) | 未覆盖实体宿主机断电／存储故障或外部副作用 exactly-once | 否 |
 
@@ -676,3 +676,611 @@ Owner 已于 2026-12-03 通过 A-03 选 A，批准 `docs/PROJECT_REQUIREMENTS.md
 
 1. V-01、V-05 和 V-06 均已通过。Owner 选择先用原生 sandbox；当前仓库路径、显式可信目录、最大工具授权和精确恢复均已实测。后续 Reviewer launcher 必须遵守 §7.11 的只读规则及 sandbox 启动合同；无法做到时应阻断该路径并重新评估外层方案。
 2. 现有证据可以独立复核。提交独立系统设计就绪复评，确认全部设计前门槛及 Round 2 条件后，再更新就绪状态。其余验证按原阶段和启用条件保留。[技术验证矩阵](TECHNICAL_VALIDATION_PLAN.md#验证矩阵)
+
+## 12. IP-05E 当前资格适用性检查（2026-12-07）
+
+本节只记录本机 CLI 元数据、已批准的执行模式和 IP-05E 证据边界，
+不更新或替代 2026-12-03 的 V-01/V-05 结果，也不构成 IP-05E、PBD-02、
+V-08 或生产角色资格结论。
+
+### 本机命令面观察
+
+本机执行 `codex --version` 和 `copilot --version` 分别报告 Codex CLI
+0.172.0 与 GitHub Copilot CLI 1.0.118，与注册目标中的版本一致。仅运行
+版本和本地帮助选项；该初始检查未启动 prompt/session 或请求模型。
+Codex 帮助公开 `codex exec` 和 `exec resume`；Copilot 帮助公开
+`-p/--prompt`、`--resume`、`--sandbox` 与 `--reasoning-effort`。当前 adapter
+合同将角色限制为 Codex `exec` 与 Copilot prompt 模式；resume 要求完整
+已验证的原 session ID，Copilot 初始和恢复参数都带 `--sandbox`。Copilot
+CLI 还接受 ID 前缀、名称或 picker 等恢复选择方式，adapter 不将这些宽松
+形式当成精确恢复证据。
+
+这些观察只确认当前本机可执行文件报告的版本和 CLI 语法。未记录可执行文件
+摘要，也未验证模型路由、账号、费用、主机隔离、有效配置或运行时权限。
+
+#### 2026-12-07 授权及账户预检补记
+
+Owner 明确授权各进行一次最小合成 V-01 请求：Codex `gpt-6-luna`／`xhigh`，
+Copilot `mai-code-2-flash`／`max`；只用当前本机订阅、不传真实项目数据，且不产生
+额外费用。授权要求先检查账户和计费，任何状态不明确即停止。Codex
+`login status` 仅报告“Logged in using ChatGPT”；这不证明订阅额度、剩余额度或
+零额外费用条件。未发送 Codex 请求。
+
+Copilot 本地帮助显示 `/usage` 可查看活动账户计划额度和速率限制，且额外付费
+用量取决于账户预算/计费策略；完整账户计费数据在 GitHub 账户页面。外层
+workspace sandbox 中的 CLI 会话因无法注册 session 而失败。随后在该限制外启动的
+交互会话出现可选的 VS Code terminal-keybinding 设置提示。自动审批拒绝在此提示
+仍显示时发送 `/usage`，理由是输入可能变成配置更改；会话以“不设置”退出，没有
+绕过拒绝或发送模型提示。未运行 `/usage`，未执行显式 Copilot 配置读取/修改命令
+或展示设置。因此 Copilot
+订阅额度及额外付费开关仍未知，按授权条件停止该请求。两项真实请求均未执行，
+不产生新的 V-01 证据；旧 V-01 PASS 仍仅适用于 2026-12-03 的既有试验。
+
+Owner 随后授权尝试官方只读 GitHub Billing API。对当前 `gh` 登录用户的
+2026-12 AI-credit usage GET 返回 HTTP 404。按官方 REST 文档指定的
+`X-GitHub-Api-Version: 2026-03-10` 请求头重试后仍返回 HTTP 404；用户名和
+响应正文均未记录。版本头请求为 `GET
+/users/{redacted}/settings/billing/ai_credit/usage?year=2026&month=12`，响应状态
+`HTTP/2.0 404 Not Found`；该路径模板与官方文档一致。官方说明 user endpoint
+只覆盖直接向个人账户计费的
+Copilot plan，组织/企业计费需要相应账户的 billing endpoint 和管理员权限。
+因此该 404 不说明没有订阅、没有用量或不会额外计费，也不能证明 `gh` 用户与
+Copilot CLI 账号相同，故仍不能确认本次零额外费用条件。没有调用组织/企业预算
+接口，没有修改预算或账户设置，也没有发模型请求。参见
+[GitHub Billing usage API](https://docs.github.com/en/rest/billing/usage)。
+
+#### 2026-12-07 Owner 额度说明及只读配置检查
+
+Owner 说明 Copilot 与 Codex 通常使用订阅；订阅额度耗尽会停止、等待额度重置，
+没有超额计费；API 调用是另一种按量计费路径。Pi 通常会使用 API；未来 Claude Code
+或切换 provider 的 Codex 也可能走 API。PEACH 直接调用用户已经配置的 CLI，不负责
+在该 CLI 的订阅和 API 认证路径间切换，也不改其认证配置。Owner 所说的备用切换是
+主 reviewer 无法工作时切换到备用 reviewer agent；不是更换账号、认证或计费路径。
+Owner 免除了必须先查到当前额度的要求：按其订阅说明处理，若发生明确额度失败则
+停止并诊断，不做无进展重试或循环。这是 Owner 提供的范围和费用行为输入，不是实时
+额度、当前 CLI 路由或账号观测。额度查询豁免不覆盖账号/路由匹配、有效策略或隔离
+证据，也不授权绕过 fail-closed launcher。既有试验仍限于各 profile 一次，不传真实
+项目数据；没有发起新的 provider 请求。
+
+Owner 明确授权后，对当前 Copilot CLI 执行只读命令
+`copilot config --global --list --json`，并仅在本机检查配置文件元数据；设置了
+进程级 `COPILOT_AUTO_UPDATE=false` 防止启动更新。命令退出码为 0，报告 0 个保存的
+用户设置项。Copilot 用户 `settings.json` 文件为 mode 0600、3 bytes；同目录
+`config.json` 为 mode 0600、482 bytes 的 ASCII 文件，Python 标准 JSON 解析在首字节
+失败。内容未输出、复制或写入仓库。Copilot CLI help 将受管状态文件描述为保存
+trusted folders 和已登录账户；由于本地文件无法按严格 JSON 解析，本检查不能确定
+saved trust 或账号身份。已检查的仓库级 Copilot/Claude settings 与 instructions 文件
+不存在；这不涵盖组织托管策略、其他个人指令、插件、hooks、MCP 或环境注入。
+没有修改设置，也没有为该检查创建会话或发网络请求。一个 mode-0600 的本地预检摘要
+保存在仓库外，不含配置值或凭据，且明确标为 `not_evaluated`；它不是生产资格收据。
+
+这次只读检查不改变 IP-05E 的资格结论。当前 Copilot 账号、saved trust、有效继承
+授权和完整策略仍未确认；生产 launcher 保持 fail-closed，故本轮没有 provider
+调用。不能从 Owner 的订阅说明、空的本地用户设置清单或私有预检摘要推导 V-01、
+PBD-02、V-08、I/O 或生产角色资格 PASS。
+
+Owner 于 2026-12-07 选择推进同一 UID role + 必须启用的 rootless sandbox
+方向，并优先简化部署。该方向已记录在
+[`IP04B_ROOTLESS_DESIGN_PROPOSAL_20261206.md`](IP04B_ROOTLESS_DESIGN_PROPOSAL_20261206.md)，
+独立安全设计复核认为它是可研究的候选架构，但当前尚不适合生产实现：guard
+缺少独立验证实际 unit/cgroup、process identity 和 sandbox policy 的协议，精确
+recovery/quiescence 未实现，Copilot 内外层 Bubblewrap 仍不能嵌套。IP-04B 计划已
+记录 owner 方向和这些强制门槛；该计划 amendment 已完成文档独立复核，但详细
+sandbox/control 设计的安全接受、产品实现及实际边界 qualification 仍未完成，
+生产 launcher 保持 fail-closed。此选择和计划修改不构成
+PBD-02、V-06/V-07、V-08 或 IP-04B PASS。
+
+#### 2026-12-07 rootless 主机原语探测（非产品资格）
+
+当前执行环境报告 Linux kernel `7.0.0-44-generic`、systemd `255.4-1ubuntu8.19`
+和 Bubblewrap `0.9.0`。标准 workspace sandbox 内 rootless Bubblewrap 被外层
+user-namespace 限制拒绝；同一最小单层命令在该限制外成功运行 `/usr/bin/true`。
+嵌套同类 Bubblewrap 仍因无法创建非特权 namespace 而失败。
+`systemctl --user is-system-running` 报告 `running`。
+
+在该限制外运行现有 `test_supervisor.py` 共 12 项全部通过，其中包含一次临时
+systemd scope 对 detached child 的跟踪和取消。该测试使用 `HostScopeProbe`，并非
+产品 `LaunchGuard`/生产 permit。上述探测仅证明本机部分 namespace 与 systemd
+原语可用，不证明同 UID 控制面隔离、产品 sandbox policy、guard 身份绑定、精确
+恢复、V-06/V-07、PBD-02 或任何 provider launch 资格。嵌套 Bubblewrap 失败使当前
+Copilot native sandbox 组合仍不受支持；不得通过暴露 `~/.copilot` 或取消内层
+sandbox 来绕过。
+
+### 当前证据适用范围
+
+- **V-01。** 原 V-01 PASS 仍限于 2026-12-03 各一次、获准的订阅内合成请求。
+  两个本机版本与目标版本相同，但本轮没有产生 provider 请求。Owner 授权了各一次
+  新的最小订阅内合成尝试，并说明额度耗尽应硬停止、不重试；不要求先查询额度。
+  该 owner 指示不验证当前账号、实际路由或余额。先前的 Copilot CLI 交互遇到设置提示，
+  自动审批拒绝在提示出现时发送 `/usage`；之后经明确授权做的本地只读配置列表为空，
+  但并未绑定 CLI 账号。两项新请求仍未执行，因为 production launcher fail-closed；
+  不能产生本次 V-01 applicability evidence。
+  注册 profile 的 provider、账号、可执行文件身份、目标主机身份、有效配置
+  指纹和隔离模式仍未绑定。因此不能把旧 V-01 记录提升为本候选、本次尝试的
+  current applicability receipt。
+- **V-08。** Codex 与 Copilot adapter 测试覆盖合成的准确 session ID 和作用域
+  检查。本轮未读取原生 session 历史，也未对任一 provider 做实际恢复；真实
+  账号、session store、workspace、candidate、配置和权限一致性仍待验证。
+- **PBD-02。** V-05 仍是其记录的 Copilot 1.0.118、原生 sandbox 和受测配置
+  结果；保存信任状态未获实证。生产 launcher 当前拒绝启动，Production
+  reattachment 与 cancellation 也保持禁用。注入式 reviewer policy backend
+  和本节新增 fixture 不能证明实际继承授权、保存信任、扩展路由、同 UID
+  控制隔离或恢复安全。
+- **POC-07/I-O。** 现有 IP-04C 检查仅覆盖本地 pipe、分流、缓冲和事件 fixture。
+  本轮没有在两个真实 adapter 模式下测量 stdout/stderr、静默、断连重连、
+  取消、backpressure 或 quiescence；适用的 I/O 验证仍未完成。
+
+新增 IP-05E adapter fixture 只使用 `fixture` 来源，并明确保持
+`qualification_status=not_evaluated`。Reviewer policy 的 intent journal
+检查使用合成配置与候选标识，目录限制为 0700、文件限制为 0600；没有写入
+生产资格收据，也没有将凭据或 Copilot 私有配置复制到仓库。生产收据应在
+获准且 launcher、隔离和恢复边界合格的实际尝试中生成，并绑定可执行文件、
+版本、adapter/protocol、主机、隔离、账号、配置/有效策略、workspace、
+candidate 和 attempt。
+
+### IP-05E fixture validation
+
+- `test_primary_adapters.py`: 4 tests passed. `test_reviewer_policy.py`: 5 tests
+  passed. Both use synthetic observations only.
+- Adjacent Codex adapter (21), Copilot adapter (23), profile contract (18),
+  reviewer lifecycle (18), streams (40), launch ownership (70), and supervisor
+  (12) suites ran; 201 tests passed and one host-dependent supervisor test was
+  skipped.
+- Full suite, run with the dummy project fixture on `PYTHONPATH`: 439 tests
+  ran; 437 passed and 2 environment-dependent tests were skipped.
+- Ruff passed for both new Python test files. Repository-wide `ruff check .`
+  still reports the pre-existing unused `StateConflictError` import in
+  `tests/test_raw_log_expiry.py:32`. `compileall` and `git diff --check` passed.
+
+These results establish fixture behavior only. They do not close any live
+qualification or production-launch gate listed above.
+
+### 2026-12-08 verification repeat
+
+本轮按 IP-05E 要求重跑聚焦、相邻和完整测试。聚焦 fixture 9 项通过；Codex
+adapter、Copilot adapter、profile contract、reviewer lifecycle、streams、launch
+ownership 与 supervisor 相邻测试共 202 项，201 项通过、1 项环境相关测试跳过。
+设置 dummy project fixture 的 `PYTHONPATH` 后，完整套件运行 439 项，其中 437 项
+通过、2 项跳过，没有测试失败。
+
+两个 IP-05E 测试文件的 Ruff 检查通过。仓库级 `ruff check .` 仍有两个既存
+`F401`：未跟踪且明确排除在本任务之外的 `peach/review.py:14`
+（IP-06A 草稿中的 `dataclasses.field`）以及未修改的
+`tests/test_raw_log_expiry.py:32`（`StateConflictError`）。这两个文件在本轮
+开始时已存在；本轮没有编辑、依赖或扩展 `peach/review.py`。`compileall` 与
+`git diff --check` 均通过。
+
+上述 fixture 与静态检查本身不调用 provider。2026-12-08 随后的 A-01 受限尝试与
+账户预检见下节；均未产生可接受的生产资格收据。HD-15 允许受监督的手动等价路径，
+但 A-01 要求不明确时停止。IP-05D PASS 仅按 Owner 输入保留，没有扩展为额外 review
+或资格证据。PBD-02 与强化 production launcher 资格按计划推迟到 IP-09H；其未关闭
+本身不构成 IP-05E 手动等价验收门槛，也不构成生产启动授权。
+
+### 2026-12-08 CLI version-pin adjustment and verification
+
+根据 Owner 的更新要求，初始 Codex/Copilot role profile 不再固定 CLI 发布号。
+每次 runtime attestation 仍要求有界、非空的实际 executable version 观察，并保留在
+该 attempt 的证据中；只有某 profile 显式设定版本 pin 时才做精确版本比较。这个调整
+不改变 executable identity、model/effort、account、configuration/effective policy、host、
+isolation、candidate、attempt 或终态证据要求，也不会从 fixture 推导 provider 资格。
+
+聚焦 IP-05 fixture 与 profile 合同测试共 28 项通过；相邻 Codex、Copilot、profile、
+reviewer lifecycle、streams、launch ownership 和 supervisor 测试共 203 项，202 项通过、
+1 项因 host/systemd 环境跳过。PEACH harness 完整测试范围使用
+`PYTHONPATH=tests/fixtures/closed_loop_dummy_project python3 -m pytest -q tests
+--ignore=tests/fixtures/closed_loop_dummy_project/tests`，结果为 438 项通过、2 项环境相关
+跳过。
+
+另一次从仓库根目录收集的命令
+`PYTHONPATH=tests/fixtures/closed_loop_dummy_project python3 -m pytest -q` 还收集了嵌套
+dummy project 的测试，得到 8 项失败、439 项通过、2 项跳过。8 项均来自预存的
+`mini_budget.py` Step 1 `NotImplementedError` 及其 CLI 连带测试；该 fixture 不属于 PEACH
+harness 测试范围，本轮未修改它。修改文件的 Ruff 检查通过；仓库级 Ruff 仍报告未跟踪
+IP-06A 草稿 `peach/review.py:14` 与未修改文件 `tests/test_raw_log_expiry.py:32` 的两个
+既存 `F401`。`compileall` 通过。此版本策略和 fixture 结果不提供任何 live qualification；
+截至该 fixture 验证时，IP-05E 仍因 A-01 与适用的实际进程/I-O/成功终态证据缺失而未验收。
+
+### 2026-12-08 A-01 受限手动等价尝试
+
+#### Codex
+
+本机 Codex 为 0.172.0，二进制摘要和 auth/config 引用仅保存在私有收据中。只读预检
+确认 CLI 登录方式为 ChatGPT，`auth.json` 的非公开账户 ID 以 SHA-256 摘要绑定；
+未发现非空 API key、模型 provider override 或额外费用路径。配置中的模型、effort、
+sandbox 与 approval policy 分别为 `gpt-6-luna`、`xhigh`、`workspace-write`、
+`on-request`。这些是当前本地配置观察，不证明实际 provider 响应。
+本次 `workspace-write` 是当前 CLI 的有效 sandbox 设置；prompt 中的“不改文件”要求
+不构成 OS 级写入限制，也没有在此试验中证明写入会被阻止。
+
+在 `/tmp` 的无项目数据候选上，只启动了一次 `codex exec --json --model gpt-6-luna`；
+effort 使用现存配置，没有变更 CLI 设置。进程退出码为 1，stdout 为 0 bytes，stderr
+为 105 bytes；没有捕获 native session ID、JSONL event 或 terminal event。合成候选前后
+摘要一致，Codex auth/config 文件的前后摘要也一致。子进程退出码和耗时已记，但具体
+PID 未保留，故进程身份绑定不完整。stderr 原文未保留，仅保留了私有
+收据中的字节数与摘要，因此具体 CLI 错误原因无法复核，亦无法确定 provider 是否已收到
+请求。按授权的单次上限不重试；该尝试不构成 V-01 或 I/O 通过证据。
+
+私有记录为 [`/tmp/peach_ip05e_20261208/codex-trial.json`](/tmp/peach_ip05e_20261208/codex-trial.json)，
+mode 0600，父目录 mode 0700。它记录尝试 ID、合成候选前后摘要、账户与配置摘要、
+executable/version、host 引用、session/terminal 状态和 stdout/stderr 摘要，不含账户
+原始 ID、token 或原始 stderr。
+
+#### Copilot
+
+本机 `copilot --no-auto-update --version` 报告 1.0.121；IP-05D 输入记录与注册目标为
+1.0.118。按 Owner 指示，记录当前实际版本用于证据追溯，不 pin 版本，也不要求因 CLI
+自动更新而降级；版本更新本身不是 blocker。IP-05D 的证据仍只适用于其实际观察的版本和模式，
+不能无条件外推，但只有更新改变了相关行为或证据合同，才需重评受影响的声明。当前进程环境中未
+发现 CLI 帮助中列出的 21 个 GitHub token/BYOK/API 路由环境变量；
+`copilot config --global --list --json` 仍报告
+0 个用户设置。以上不识别配置文件中的 saved trust 或模型/计费路由。
+
+根据 GitHub Copilot CLI 命令参考，`/user list` 是查看已登录账户的只读交互命令
+([官方命令参考](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference))。
+首次自动 PTY 预检发送了 `/user list` 命令字节，但没有捕获账户列表，也未识别出信任
+提示。随后直接 TTY 在 `/tmp` 明确显示 folder-trust 确认；操作者以 Escape 拒绝信任并退出。
+之后在当前项目路径启动的只读 TTY 查询未出现信任提示，`/user list` 返回两个 GitHub
+账户条目：一个活动账户和一个经 `gh` 后备路径列出的账户。原始账户名未保留；私有收据
+仅存各自的摘要引用。查询未切换账户、发模型 prompt 或改变配置。该观察绑定了当时 CLI
+活动身份，但没有证明 Copilot 模型端点、订阅权益或账单路径。在 Owner 随后明确要求重新尝试
+之前，没有发 Copilot provider 请求。私有预检记录为
+[`/tmp/peach-ip05e-copilot-user-wdtdoln6.json`](/tmp/peach-ip05e-copilot-user-wdtdoln6.json)，
+mode 0600。它记录查询版本、账户引用摘要，以及查询后约五分钟取得的可执行文件路径/
+摘要/版本快照；快照版本与查询记录相同，但没有捕获交互进程的 executable image，故不把
+该快照说成精确进程绑定。收据没有包含账户名、凭据或配置内容，仅绑定只读预检，不是生产资格收据。
+
+Codex 首次调用状态不确定；当时的单次授权下尚未重试。Copilot 活动 CLI 身份已观察，但其
+模型/计费路由仍未验证。以下记录 Owner 后续授权的唯一 Copilot 尝试。
+
+#### Owner 指示后的 Copilot 单次重试
+
+Owner 表示已将 `/tmp` 加入 Copilot 信任，并明确要求再试一次。使用实际观测到的 Copilot CLI
+1.0.121；通过 `--no-auto-update` 固定本次正在执行的安装，不要求版本 pin 或降级。用
+`--model mai-code-2-flash --reasoning-effort max --output-format json -p` 从新建的
+mode-0700 synthetic `/tmp` workspace 发出一次 review prompt；候选文件只有一个刻意含有
+加法/减法缺陷的 Python 函数。prompt 要求只报告缺陷，不编辑文件、不运行命令。命令使用
+`--trust-folder`，未使用 `--allow-all-paths`。按[官方 CLI 文档](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference)，
+`--trust-folder` 只对这一个非交互 prompt session 信任 working-directory 配置，不保存
+`trustedFolders`，也不授予工具或路径权限；因此本次不把该选项当作 saved-trust 或路径隔离证据。
+
+CLI 退出码为 1，stdout 为 0 bytes、stderr 为 183 bytes；没有有效 JSONL event、session
+ID、模型回包或成功 terminal event。stderr 原文没有保留，仅有字节数与 SHA-256，因此无法复核
+具体错误或确认是否出现 trust prompt，也无法判定 provider 是否已经收到请求。按一次请求的边界不重试。私有收据记录
+CLI 可执行路径、SHA-256、版本、PID/process-group、请求参数、先前账户引用摘要、host 引用、
+配置文件前后摘要、候选/workspace 前后摘要、stdout/stderr 摘要及 event/session 观察；
+没有记录原始账户名、凭据、prompt 或响应。CLI 配置文件前后摘要相同，候选和 workspace
+摘要相同，process group 无遗留进程。此收据仅记录一次不完整的 live attempt，不是 V-01 或
+生产 qualification 收据。它没有把先前 `/user list` 的账户观察冒充成本次实际模型/计费路由绑定。
+私有收据为
+[`/tmp/peach_ip05e_20261208/copilot-trial.json`](/tmp/peach_ip05e_20261208/copilot-trial.json)，
+mode 0600，父目录 mode 0700；候选 workspace mode 0700，synthetic 文件 mode 0600。
+
+#### Owner 授权后的 Codex 追加尝试
+
+Owner 随后明确允许在相同 synthetic 输入、当前 ChatGPT 登录和 `gpt-6-luna`／`xhigh` 范围内
+追加 Codex 尝试。当前 CLI 报告版本 0.172.0；profile 版本不固定。只读 `codex login status`
+仍报告 ChatGPT 登录，当前环境没有非空 `OPENAI_API_KEY`。运行
+`codex exec --json --model gpt-6-luna`，prompt 通过 stdin 输入；使用现存的
+`workspace-write` sandbox 和 `on-request` approval 配置，未加 `--trust`、`--full-auto` 或
+其他权限旁路。该进程通过受授权的 elevated host execution context 启动，未经过 PEACH
+production launcher；这不是 V-05/PBD-02 或隔离资格证据。
+
+本次退出码为 1，stdout 为 0 bytes、stderr 为 105 bytes，无 JSONL event、native session
+ID 或 terminal event。stderr 原文未保存；仅在进程内作关键词分类，分类结果提示 trust 相关，
+但不能由此确认准确错误原因。stderr SHA-256 与首次 Codex 失败完全相同，故这次没有显示出
+进展；provider 是否收到请求仍未知。attempt PID 已记录，进程组无遗留进程，synthetic
+workspace 前后摘要相同，Codex auth/config 文件摘要前后相同。mode-0600 私有收据为
+[`/tmp/peach_ip05e_20261208/codex-retry-1.json`](/tmp/peach_ip05e_20261208/codex-retry-1.json)，
+父目录 mode 0700；收据没有保存原始 stderr、prompt 或账户身份。
+
+#### Owner 授权持久 trust、更新 CLI 后的 Codex 合成运行
+
+Owner 选择授权对准确的 synthetic 目录
+`/tmp/peach_ip05e_20261208/codex-candidate` 执行 Codex `--trust`，并说明已更新 CLI。
+更新后实际观察到 `codex-cli 0.174.0`；该版本只作本次追溯，不固定 profile 版本或要求降级。
+只读预检仍报告 ChatGPT 登录，`OPENAI_API_KEY` 为空。profile 使用模型 `gpt-6-luna`；
+调用时 effort 为现有配置 `xhigh`，sandbox 为 `workspace-write`，approval 为 `on-request`。
+
+初始 synthetic 目录不是 Git 仓库。目录仍无 Git 元数据时，CLI 0.172.0 和更新后的
+0.174.0 各有一次 `--trust` 尝试：均以退出码 1、stdout 0 bytes、stderr 105 bytes 结束，
+没有 JSONL event、native session 或 terminal event，配置中也没有该目录的 trust 项。
+两次失败的 stderr 摘要相同；原文未保留，因而确切错误原因和 provider delivery 仍不能确认。
+这不能单独证明 Git 状态或 trust 是唯一根因。
+
+为满足 CLI 的 Git project check，没有使用 `--skip-git-repo-check`。只在上述临时 synthetic
+目录执行了 `git init`，没有提交，也没有加入真实项目数据；输入仅为原有 `marker.txt`。
+之后运行 `codex exec --trust --json --model gpt-6-luna`，prompt 经 stdin 请求逐字读取 marker，
+并要求不改文件、不运行命令。成功进程通过受授权的 elevated host execution context 启动，
+没有经过 PEACH production launcher；这不是 V-05/PBD-02 或生产隔离资格证据。
+
+该次进程在 16.309 秒后退出码为 0，stdout 708 bytes、stderr 29 bytes。捕获 5 个 JSONL
+事件：`thread.started`、`turn.started`、两个 `item.completed` 和 `turn.completed`；有 native
+session ID 和 assistant message event。`turn.completed` 是本次成功终态。输入文件摘要与 Git
+状态前后相同，process group 已退出。Codex auth 文件摘要保持不变；Codex 配置摘要发生变化，
+并在 `/home/yu/.codex/config.toml` 为准确临时目录观察到 `trust_level = "trusted"`，符合
+Owner 对持久信任的明确授权。mode-0600 私有收据为
+[`/tmp/peach_ip05e_20261208/codex-retry-4.json`](/tmp/peach_ip05e_20261208/codex-retry-4.json)，
+父目录 mode 0700；未保存原始 prompt、stdout、stderr 或账户身份。
+
+只读 Codex state DB 中以精确 cwd 和时间找到唯一对应的 session。它记录 CLI 0.174.0、模型
+`gpt-6-luna`、effort `xhigh`、provider 字段 `openai`、`tokens_used=74176`、approval
+`on-request`，以及 managed sandbox 元数据（network restricted、candidate 可写）。session ID
+只以 SHA-256 引用保存在私有收据。以上是本地 session 元数据；token counter 不是 provider
+账单或订阅用量记录。session 的 account ID 摘要与较早 auth identity 摘要不匹配；两者是否为
+同一 ID 命名空间无法确认，所以不能据此绑定实际账号。
+
+本次证明更新后的 Codex CLI 在这个受信任的 synthetic Git workspace 中完成了一个成功终态，
+并提供绑定到该 attempt 的进程、JSONL、session、配置和 workspace reconciliation 观察。
+本地 session metadata 补足了运行时 model/effort/provider 字段，但没有提供 provider-side
+计费路由和账户归属或 billed usage 证明；也没有资格化 Copilot reviewer、exact resume、完整
+适用 V-08/I-O 或 reviewer 的写入阻止能力。Prompt 的“不改文件”指令不是 OS 级只读限制。
+
+截至该节记录时，Codex 共五次尝试，其中四次无成功终态、一次上述 synthetic 运行成功；Copilot
+唯一一次后续调用仍退出码 1、无成功响应。之后按 Owner 要求继续补齐 IP-05E 的 Copilot
+synthetic reviewer 与当前 CLI 观察，见下一节。
+PBD-02 与强化 reviewer isolation 仍按计划留在 IP-09H，不作为这项临时手动等价路径的替代证据。
+
+### 2026-12-08 IP-05E Copilot reviewer 补测
+
+#### Copilot 1.0.121 成功 synthetic review
+
+在 Owner 要求完成 IP-05E 后，使用已授权的相同 synthetic 候选、当前配置的 Copilot CLI
+和 `mai-code-2-flash`／`max` 范围补做一次 reviewer prompt。目标目录为
+`/tmp/peach_ip05e_20261208/copilot-candidate-92npyrnl`，只含一个故意写错的 Python 算术函数；
+父目录 mode 0700，候选 mode 0600。进程使用 prompt mode JSON 输出、`--trust-folder` 和
+CLI usage output path；未使用 `--allow-all-paths`，也未修改登录、账号、订阅、认证或 provider
+路由设置。prompt 要求报告缺陷和最小修正，不改文件、不运行命令、不访问 workspace 外路径。
+
+本次 attempt 的本地 session event 与私有收据中的 session 引用匹配。实际 session runtime 为
+Copilot CLI 1.0.121、model `mai-code-2-flash`、effort `max`、provider `copilot`。JSONL 共
+276 个事件，其中有 1 个 `result` 成功终态、4 个 assistant message、3 个 tool start 与 3 个
+tool complete；工具为两个 `glob` 和一个 `view`。未观察到 shell 或写工具。退出码 0，耗时
+15.504 秒，stdout 129,451 bytes，stderr 0 bytes。候选及 workspace 的逐项摘要前后一致；
+Copilot 配置指纹在本次 attempt 前后相同，process group 已退出。上述是实际观察，不证明
+prompt 限制了文件访问；本次没有尝试写文件，也未测试 OS 级拒绝能力。
+
+与该 session 配对的 `--usage-output-file` 报告 `totalUserRequests=1`、
+`totalPremiumRequestCost=1`、`aiCreditsStatus=complete`，provider/model 为
+Copilot / `mai-code-2-flash`，该模型 API request count 为 3。此值是 Copilot CLI 的请求/用量
+摘要，不是发票或货币金额证明。成功 attempt 收据中的
+`prior_account_reference_sha256` 与 21:32:03Z `/user list` 预检收据中的活动 GitHub 账户引用摘要
+完全相同，且预检早于本次 attempt。预检观察到一个活动 GitHub 账户及一个 `gh` 后备账户，未切换
+账户，原始名称没有保存。这建立了本地 CLI 账户引用的连续性，但 Copilot provider session 与本地
+session store 均未暴露该 attempt 的 provider-side account ID；不能描述成服务商签名的会话身份。
+该 attempt 的完整配置基线与较早预检不匹配（收据记录此前配置快照有差异；attempt 自身前后指纹
+相同），所以也不能声称预检至 attempt 之间整个配置保持相同。Owner 对本轮现有订阅、无超额费用和
+额度耗尽即停止的说明，加上同 attempt 的 provider/model/usage 证据，支持有界的订阅内手动等价试验；
+不构成发票或货币金额证明。
+
+私有 attempt 与 usage 收据分别为
+[`/tmp/peach_ip05e_20261208/copilot-retry-2.json`](/tmp/peach_ip05e_20261208/copilot-retry-2.json)
+和 [`/tmp/peach_ip05e_20261208/copilot-usage-retry-2.json`](/tmp/peach_ip05e_20261208/copilot-usage-retry-2.json)，
+mode 0600；父目录 mode 0700。receipt 修正了初始终态摘要：成功终态是 `result`，assistant
+message 不是 terminal event。没有保存原始 prompt、response、stderr、账户名称或凭据。
+
+#### 当前 Copilot CLI 与版本影响评估
+
+成功 session 运行期间使用的是 1.0.121；当时命令带 `--no-auto-update`，所以它不是后来
+本机 current CLI 的实测。之后本机 `copilot --version` 观察到 1.0.122，普通 TUI 的
+`/user list` 观察到两个 GitHub account entries（一个 active、另一个来自 `gh` 后备路径）；
+名称与账号标识未保存。该只读列表查询没有切换账户或发送 model prompt，但发生在成功 session
+之后，且没有 attempt-specific account ID。私有补记为
+[`/tmp/peach_ip05e_20261208/copilot-account-preflight-current.json`](/tmp/peach_ip05e_20261208/copilot-account-preflight-current.json)，
+mode 0600；仅记录日期精度，不能作为上一条 session 的精确身份绑定。
+
+根据 [GitHub 的 Copilot CLI 配置说明](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/configure-copilot-cli)，
+持久 trusted-directory 清单保存在 `~/.copilot/config.json` 的 `trustedFolders`。只读解析该
+JSONC 配置时发现清单只有一项，覆盖 `/tmp` 及本次 synthetic candidate；未输出或保存其他
+目录值。`config.json` mode 0600，其 SHA-256 与 1.0.121 成功 attempt 和 1.0.122 失败 attempt
+记录的前/后配置指纹一致。mode-0600 私有摘要为
+[`/tmp/peach_ip05e_20261208/copilot-saved-trust-check.json`](/tmp/peach_ip05e_20261208/copilot-saved-trust-check.json)。
+`copilot config --global --list --json` 返回 0 个 global user settings；这不盘点 managed 或
+repository policy layers，也不等同于对 inherited tool grants 的完整审计。该检查确认了 saved
+folder trust 状态；它不构成 OS 级读写限制。
+本次 prompt-mode `--trust-folder` 只信任该 session 的 working-directory 配置，不保存到
+`trustedFolders`，也不授予 tool/path permission，见[CLI programmatic reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-programmatic-reference)。
+
+为避免把版本差异留作推测，在相同 synthetic 目录和 model/effort 范围对当前可执行文件
+再作了一次单次检查，不传 `--no-auto-update`。启动前 `copilot --version` 为 1.0.122，
+executable hash 与私有收据绑定。进程退出码 1、stdout 0 bytes；未产生有效 JSONL、session ID、
+terminal event 或 usage file。stderr 原文没有保留，私有收据仅有字节数和摘要，因此错误原因、
+provider 是否收到请求及当次额度状态不明。只读 `copilot --help` 确认本次使用的
+`--trust-folder`、model、reasoning effort、JSON output、usage output 与 prompt 参数均存在；
+这没有识别非零退出原因。候选/workspace 摘要、Copilot 配置指纹前后相同，process group 已退出，
+没有再试。私有收据为
+[`/tmp/peach_ip05e_20261208/copilot-current-20261208.json`](/tmp/peach_ip05e_20261208/copilot-current-20261208.json)，
+mode 0600。该 attempt 不能作为成功运行或 usage evidence；当时未立即重试。
+
+其后只为查询额度而尝试启动一次 Copilot TUI，没有输入 `/usage`、prompt 或其他命令。当前
+执行 sandbox 将文件系统设为只读；CLI 在注册新 session ownership 时以退出码 1 失败，未建立
+session，也未发送 provider request。故没有取得 1.0.122 失败 attempt 的额度状态，亦不能据此推断
+配置是否变化。mode-0600 私有摘要为
+[`/tmp/peach_ip05e_20261208/copilot-usage-preflight-readonly.json`](/tmp/peach_ip05e_20261208/copilot-usage-preflight-readonly.json)。
+
+此前计划要求该 synthetic provider 试验首次失败后即停止。Owner 后续明确指示“完成 IP-05E
+后交 review”，因此同一 synthetic 候选、`mai-code-2-flash`／`max` 与现有 CLI 配置下可做有界补测，
+不切换账号/provider、不加入真实数据、不打开权限，也不循环重试。上一个 1.0.122 attempt 失败后，
+先停下并尝试只读查询额度；只读 sandbox 无法启动 TUI。随后在受授权的 host context 用当前 TUI
+读取 `/usage`，显示 870/3000 AI credits（29%）尚未耗尽；据此只做下述一次最后的同范围补测，
+没有因为该次失败而反复发请求。
+
+#### Copilot 1.0.122 当前 CLI 成功 synthetic review
+
+在同一 synthetic candidate、`mai-code-2-flash`／`max` 范围，使用当前 Copilot CLI 1.0.122 的
+prompt mode 做了一次受限 review。当前 CLI 可执行文件未用 `--no-auto-update` 或版本 pin；没有用
+`--allow-all-paths`。本次在 00:36:58.396Z 启动，退出码 0、耗时 13.305 秒，JSON event stream 有
+158 个事件并含一个 `result` 终态；local session store 在 00:36:59.309Z 创建唯一匹配的 session，
+记录 CLI 1.0.122、`mai-code-2-flash`、effort `max` 和 CAPI enabled。session usage rows 指向
+`/responses` endpoint，CLI event 中的 `openai-responses` 是 transport label；它本身不是
+provider-side account/billing 证明。usage-output 收据报告 `totalUserRequests=1`、
+`totalPremiumRequestCost=1`、`aiCreditsStatus=complete`。这代表该 attempt 的 CLI premium-request
+usage observation，不是货币账单。
+
+本次只观察到一个 `view` tool call，没有 shell 或写工具事件。prompt 请求不修改文件、不运行命令、
+不访问候选目录外的路径；它不是 OS 级只读控制。stdout 为 82,458 bytes、stderr 为 0 bytes；
+原始 prompt/response 未保存。候选和 workspace manifest 前后完全一致，采样的
+`~/.copilot/config.json`、`settings.json` 指纹也相同，process group 清理后无遗留进程。
+
+此次 attempt 前的只读 TUI `/usage` observation window 为 00:30:16Z–00:31:50Z，活动 GitHub
+账户显示且原始账户名未保留；显示 870/3000 AI credits、29% 已用、约 23 天后重置。成功 attempt
+后 00:40:34Z–00:40:46Z 再只读查看仍显示 870/3000。该聚合额度 snapshot 在数分钟内没有增加，
+所以不将它解释为 attempt 没有消耗；同 attempt usage-output 仍记录 1 个 complete premium
+request。session 没暴露 provider account ID。后置活动账户 handle 的 SHA-256 与早期 preflight
+digest 不相同；早期 receipt 未记录 hash 输入/归一化方法，因此此差异不能证明账户改变或连续。
+这只支持本机 active-account 和订阅额度状态的观察，不能冒充 provider-signed identity。
+
+私有 mode-0600 attempt/usage 收据为
+[`/tmp/peach_ip05e_20261208/copilot-current-qualified-attempt-20261208.json`](/tmp/peach_ip05e_20261208/copilot-current-qualified-attempt-20261208.json)、
+[`/tmp/peach_ip05e_20261208/copilot-usage-current-qualified-attempt-20261208.json`](/tmp/peach_ip05e_20261208/copilot-usage-current-qualified-attempt-20261208.json)、
+quota pre/postflight 收据为
+[`/tmp/peach_ip05e_20261208/copilot-usage-preflight-20261208.json`](/tmp/peach_ip05e_20261208/copilot-usage-preflight-20261208.json)
+和 [`/tmp/peach_ip05e_20261208/copilot-account-preflight-after-attempt-20261208.json`](/tmp/peach_ip05e_20261208/copilot-account-preflight-after-attempt-20261208.json)。原始账户名、prompt、response 和凭据均未保留。
+
+按 IP-05E 的版本要求，核对了 [Copilot CLI release notes](https://github.com/github/copilot-cli/releases)。
+1.0.122 release notes 包含 allow-all 必须受强制 sandbox 限制、MCP workspace-independence
+以及若干 Fusion/session 行为更新；成功的 1.0.121 和 1.0.122 prompt-mode 都使用
+`--trust-folder`、未开启 allow-all，也未观察到 MCP tool 调用。release notes 没显示相关 prompt JSON
+或 usage-output receipt 合同发生变化。当前 1.0.122 的成功观察补足了更新后的版本证据；profile
+仍不 pin 发布号，也不要求用户降级，后续只在相关行为、事件/用量合同或有效配置变化时重新评估。
+
+#### IP-05E 收尾结论
+
+2026-12-08 Codex 同范围共五次尝试，前四次无成功终态，最后一次在 Codex CLI 0.174.0 的
+synthetic Git workspace 完成 `turn.completed`。Copilot 在该 synthetic scope 有四次 model
+attempt：一条 1.0.121 失败/投递状态未知、一条 1.0.121 成功、一条 1.0.122 失败且无
+session/usage、最后一条当前 1.0.122 成功并记录一个 complete premium request。成功 Copilot
+运行提供了 prompt-mode session、实际模型/effort、usage summary、进程和 workspace reconciliation；
+Codex 运行提供了 local session metadata、auth identity reconciliation 和 workspace reconciliation。
+两次角色的成功运行均为 fresh invocation；本次 bootstrap 没有用 exact resume，因此未将 V-08
+resume 宣称为已资格化。
+
+本次只增加文档和私有收据，没有修改代码或测试。fixture、相邻和 harness 完整套件的最近一次
+验证结果见上一节；文档变更后按任务要求复跑全部验证项。
+
+本轮收尾复跑：IP-05E fixtures/profile contract 28 passed；相邻 Codex、Copilot、profile、
+reviewer rules、streams、launch ownership、supervisor 共 202 passed、1 skipped；PEACH harness
+完整范围 438 passed、2 skipped。仓库根目录 `PYTHONPATH=tests/fixtures/closed_loop_dummy_project
+python3 -m pytest -q` 得到 8 failed、439 passed、2 skipped；8 个失败仍全部来自未实现的
+`mini_budget.py` Step 1 与其 CLI 连带测试，非本轮改动。改动 Python 文件 Ruff 检查通过；
+仓库级 `ruff check .` 保留两个既存 F401：未跟踪 IP-06A 草稿 `peach/review.py:14` 和
+未改动的 `tests/test_raw_log_expiry.py:32`，均未修改。`python3 -m compileall -q peach tests`
+与 `git diff --check` 通过。
+
+Codex 私有 attempt 收据原先的 `creator_account_matches_prior_reference=false` 指向较早的另一份
+身份引用。后续只读核对精确 session：以 cwd 和 `created_at_ms` 在本机 Codex state DB 中唯一定位
+该 attempt，`threads.creator_account_id` 的摘要与同一 `auth.json` 的 `tokens.account_id` 摘要相同；
+auth 文件完整 SHA-256 也与 attempt 前后指纹完全一致。私有 reconciliation 收据只记录字段路径和
+匹配状态，不保存或输出原始账户值。它绑定了本机登录账户，不是 provider 发票，也不把本地
+`tokens_used` 计数解释为货币用量。
+
+Codex current attempt 已将本机 session creator account 与未变化的 `auth.json:tokens.account_id`
+绑定。Copilot 现有 successful runs 绑定运行时模型/effort、成功终态和同 attempt usage-output；
+1.0.122 前后 `/usage` 均观察到活动 GitHub 账户和有余订阅额度。Copilot session 未给出
+provider-side account ID，活动账户展示无法与该模型 session 直接签名关联，历史 hash normalization
+也无法复核；没有 provider invoice。独立 IP-05E 复审判定这些本机 usage/账户证据及 Owner 当前
+订阅/零超额授权足以支持有界的受监督 synthetic pilot；它没有把本地证据提升为 provider 签名身份
+或账单证明。Owner Review 尚待完成，并需明确接受该账户/计费证据边界。
+1.0.122 先前失败 attempt 的 delivery/usage 仍未知，后续成功 run 不会 retroactively 说明前次是否
+计费。版本不设 pin；当前版本已有独立成功观察，相关行为变化再重验。
+
+IP-05E 的实现、fixture 和手动等价试验证据已完整形成。2026-12-08 独立复审对受监督的
+synthetic subscription pilot 判定 **PASS**，认为没有阻止交 Owner Review 的硬 blocker。复审要求
+Owner 明确接受 Copilot 没有 provider-side account ID 或 provider invoice 的证据限制；Owner Review
+通过且另行授权之前，不开始 IP-06。Codex/Copilot 的真实尝试均为 fresh invocation；本次未用 exact
+resume，V-08 resume 资格不在此结论内。
+
+成功 provider attempts 按 Owner 要求串行执行：Codex 于 22:44:58Z 启动；Copilot 1.0.121
+于 23:09:15Z 启动；Copilot 1.0.122 于次日 00:36:58Z 启动。各次 attempt 的 process group
+清理后均不再存在。私有收据绑定各自的 stdout/stderr 摘要、终态事件及 workspace/candidate
+前后摘要。1.0.122 成功 attempt 在受监督的 elevated host context 运行，没有经过 PEACH
+production launcher；这不是生产 launcher、V-05、PBD-02 或 OS 级 isolation 证明。所有成功运行
+均为 fresh invocation，不覆盖断连、exact resume、后续进程或持续流式 I/O。
+
+手动 reviewer 的 prompt 只请求只读；没有做写入探针，所以不能声称 OS 级只读。观察到的 saved
+`/tmp` trust 不是工具/path grant；完整 inherited grants、policy layers、launcher enforcement、
+恢复与同 UID 隔离仍由 PBD-02/IP-09H 负责。本次结论只允许进入 Owner Review 阶段，不授权生产
+launcher、无人值守、真实项目数据或 provider 调用。
+
+### 2026-12-07 QEMU TCG feasibility probe
+
+QEMU 8.2.2 was run with software emulation (`accel=tcg`), 1.5 GiB guest RAM
+and two virtual CPUs. A locally available Clonezilla live kernel/initrd and a
+temporary ISO built from its extracted read-only media were used; no writable
+host disk was attached. The guest initramfs loaded,
+mounted `/run/live/medium/live/filesystem.squashfs`, and reached the
+`init-bottom` stage. The headless console did not establish an interactive
+guest-ready state, so the VM process was stopped before a complete boot could
+be verified. The temporary ISO was deleted.
+
+This shows only that QEMU TCG can progress partway through a local live image
+boot. Guest networking was not tested. It is not an Ubuntu guest and does not
+qualify user-mode networking, host QEMU confinement, QMP or guest-data
+boundaries, Copilot's native sandbox,
+provider credentials, V-06/V-07, PBD-02, V-08 or I/O. `/dev/kvm` and
+`/dev/net/tun` were not visible in this execution environment. No provider,
+account, configuration or external network operation occurred.
+
+#### Signed Ubuntu guest follow-up
+
+The Ubuntu 24.04.5 cloud image was downloaded to `/tmp` from Canonical's
+official Noble release repository. The detached signature on `SHA256SUMS`
+verified with `/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg`; the image
+matched SHA-256
+`04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94`.
+QEMU 8.2.2 ran with TCG, 2 GiB RAM, two virtual CPUs, a disposable qcow2
+overlay, read-only cloud-init seed, no host directory shares and
+`-nic user,restrict=on`. Cloud-init reached `PEACH_UBUNTU_GUEST_READY` and
+finished. A second disposable boot ran a read-only guest probe and powered off
+from cloud-init; QEMU exited normally. The guest reported `/dev/net/tun`
+present, `kernel.apparmor_restrict_unprivileged_userns=1`, and no Bubblewrap
+binary in the base image. The TUN observation establishes device presence
+only, not permission or sandbox operation.
+
+The first Ubuntu guest attempt used a networkless NIC configuration and waited
+at `systemd-networkd-wait-online`; it was stopped before the ready marker. A
+later boot configured QEMU user networking with `restrict=on`, which QEMU
+documents as preventing guest access to the host and routing guest packets
+outside. No guest external request was made; packet-level egress denial was
+not tested ([QEMU networking documentation](https://www.qemu.org/docs/master/system/invocation.html)).
+The execution sandbox rejected QMP Unix-socket binding and TCP host forwarding.
+No host-side QEMU sandbox policy was qualified.
+
+When the first completed guest's command session ended, QEMU remained alive
+and held its exact overlay. `fuser` identified the process from that overlay;
+only that QEMU PID was sent SIGTERM. The overlay released its lock and
+`qemu-img check` found no errors. This is a local process-lifecycle observation,
+not product V-06 evidence. It reinforces the exact-process ownership and
+quiescence requirement. Both test overlays, seed files, firmware copy and
+temporary ISO were cleaned up; the verified base image and signed checksum
+files remain in `/tmp` for the continuing investigation.
+
+This follow-up proves basic Ubuntu guest boot under software emulation and
+guest TUN device presence. It does not establish a working Copilot native
+sandbox: Bubblewrap is not installed and the user-namespace restriction has
+not been tested with Bubblewrap. QEMU host confinement, QMP access control,
+host-verified guest export, network policy, provider credentials, V-06/V-07,
+PBD-02, V-08 and I/O remain open. No provider, account or Copilot
+configuration access occurred.
+
+### 2026-12-07 owner-authorized manual-equivalent bootstrap scope
+
+The owner authorized a temporary supervised path through PEACH's first
+self-iteration: use the already configured CLI in the current user session,
+run only one role at a time, and put a read-only request in the review prompt.
+The owner explicitly stated that the manual reviewer is not technically
+prevented from writing. This is a scope decision, not a technical test result.
+
+The bootstrap path must not claim enforced read-only, V-05, PBD-02, hardened
+same-UID isolation, or unattended readiness. Its exact CLI mode, process exit,
+attempt and workspace before/after state remain to be observed in a real
+authorized invocation. A persistent reviewer change or uncertain process exit
+must pause the attempt for reconciliation. A clean final workspace state does
+not prove that no write occurred. No new provider invocation or configuration
+change has happened under this decision; the existing one-shot synthetic
+authorization remains bounded as recorded in [A-01](HUMAN_DECISIONS.md#2-待决项细节).
+HD-15 changes the supervised workflow scope only and does not expand the
+authorized provider call count or model/account scope.
+
+The prior QEMU/VM exploration and rootless sandbox proposal are deferred for
+the bootstrap stage. They are not prerequisites to reproduce the owner's
+manual workflow and do not qualify the later hardening stage.

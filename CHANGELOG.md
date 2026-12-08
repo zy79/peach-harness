@@ -1,7 +1,134 @@
 # Changelog
 
+## 2026-12-08
+
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record the independent IP-05E PASS for a supervised synthetic subscription pilot, preserve its account/billing limits, and hand off to Owner Review before IP-06.
+- `docs/HUMAN_DECISIONS.md` — Record the independent pilot-scope PASS and leave Owner acceptance of Copilot's account/billing evidence limits pending.
+- `CHANGELOG.md` — Record the IP-05E independent review outcome and Owner Review handoff.
+- `docs/SYSTEM_DESIGN_20261203.md` — Align executable-version evidence with the Owner's instruction: record each observed runtime, assess relevant behavior changes, and avoid an implicit user-facing version pin.
+- `docs/HUMAN_DECISIONS.md` — Label the decision summary's original V-01 PASS as the 2026-12-03 trial scope.
+- `CHANGELOG.md` — Record the runtime-version and historical-scope clarifications.
+- `docs/HUMAN_DECISIONS.md` — Clarify that the failed current Copilot attempt remained delivery-unknown, followed only by one bounded same-scope attempt after a read-only quota check.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Mark the original V-01 PASS as limited to its 2026-12-03 trial and point to the separate IP-05E current-runtime applicability review.
+- `CHANGELOG.md` — Record the chronology and historical V-01 scope clarification.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record the successful current Copilot 1.0.122 synthetic attempt, sequential host/process/I-O and account/usage pre/post observations, reconcile the Codex auth identity, document local account-binding limits, and preserve PBD-02/V-08 boundaries.
+- `docs/HUMAN_DECISIONS.md` — Update A-01 with Codex's exact local auth match, Copilot's current-version success and usage evidence, and the remaining provider-side account identity limit.
+- `CHANGELOG.md` — Record the current-version Copilot qualification attempt and updated IP-05E account evidence status.
+- `docs/HUMAN_DECISIONS.md` — Reconcile A-01 with the successful synthetic Copilot review, current CLI failed attempt, usage summary and attempt/account binding limits.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record the successful Copilot 1.0.121 prompt session and usage evidence, the unsuccessful current 1.0.122 attempt, release-note impact assessment, and remaining IP-05E blockers.
+- `CHANGELOG.md` — Record the Copilot reviewer evidence and current-runtime failure reconciliation.
+- `docs/HUMAN_DECISIONS.md` — Clarify that the Owner's later IP-05E completion instruction superseded the earlier one-shot stop only for the same synthetic scope, with no open-ended retries.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record the bounded authorization interpretation for the two later Copilot checks and the renewed stop after the current-runtime failure.
+- `CHANGELOG.md` — Record the bounded retry-authorization clarification.
+- `docs/HUMAN_DECISIONS.md` — Record the read-only confirmation that Copilot's saved `/tmp` trust covers the synthetic candidate, without treating it as tool permission or isolation.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Add attempt-matched saved-folder-trust evidence and keep inherited grants and OS enforcement explicitly unqualified.
+- `CHANGELOG.md` — Record the scoped saved-trust evidence update.
+- `docs/HUMAN_DECISIONS.md` — Record the zero global-user-settings observation and its limit for inherited managed/repository policy.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Distinguish Copilot saved folder trust and empty global user settings from a full inherited-grant or effective-policy audit.
+- `CHANGELOG.md` — Record the narrower saved-trust and policy-layer evidence.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record the final IP-05E fixture, adjacent and full-suite reruns, the unchanged nested dummy-project failures, and exact Ruff/compileall/diff-check results.
+- `CHANGELOG.md` — Record the final IP-05E validation rerun and pre-existing failures without changing unrelated files.
+- `docs/HUMAN_DECISIONS.md` — Record the owner's exact-folder persistent Codex trust authorization, the CLI update and successful bounded synthetic Codex turn; distinguish local session token metadata from account and billing evidence.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record the failed pre-Git trust attempts, synthetic-only Git initialization, updated Codex 0.174.0 successful terminal and matched local session metadata, private receipt, and remaining qualification blockers.
+- `CHANGELOG.md` — Record the owner-authorized updated-Codex retry and its bounded evidence.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Clarify that Codex project trust is only a suspected cause of the repeated delivery-uncertain failure, not a confirmed blocker.
+- `docs/HUMAN_DECISIONS.md` — Make the proposed trust action conditional on confirming a Codex project-trust gate.
+- `CHANGELOG.md` — Record the Codex retry wording correction.
+
 ## 2026-12-07
 
+- `docs/HUMAN_DECISIONS.md` — Record the owner's temporary manual-equivalent bootstrap authorization: current user/configured CLI, one role at a time, prompt-only reviewer read-only request, and hardening deferred until after first self-iteration.
+- `docs/IMPLEMENTATION_PLAN_20261203.md` — Replace VM/rootless isolation as an IP-04B bootstrap prerequisite with supervised same-user process ownership; qualify actual manual CLI modes under IP-05E and place hardened V-05/PBD-02 work at new post-IP-09 step IP-09H.
+- `docs/SYSTEM_DESIGN_20261203.md` — Distinguish the owner-authorized supervised bootstrap exception from the retained hardened reviewer-isolation target; clarify that prompt-only behavior is not an access-control boundary.
+- `docs/TECHNICAL_VALIDATION_PLAN.md` — Define HD-15 bootstrap observations separately from hardened V-05/PBD-02 acceptance.
+- `docs/IP04B_ROOTLESS_DESIGN_PROPOSAL_20261206.md` — Defer the rootless and VM candidates for bootstrap while retaining them as possible later hardening research.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record the owner's manual-equivalent scope as an authorization only, with no new provider invocation or qualification evidence.
+- `CHANGELOG.md` — Record the owner-directed scope and plan amendment.
+- `docs/IMPLEMENTATION_PLAN_20261203.md` — Resolve the independent review finding by separating IP-08/IP-09 owner-accepted pilot checkpoints from ordinary V-11/V-12 PASS and keeping IP-09H as the hardening gate.
+- `docs/SYSTEM_DESIGN_20261203.md` — Align the HD-15 cutoff through IP-09 and before IP-09H.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Keep the HD-15 workflow scope separate from A-01's limited provider-call authorization.
+- `CHANGELOG.md` — Record the independent review fixes to the bootstrap acceptance boundary.
+- `docs/IP04B_ROOTLESS_DESIGN_PROPOSAL_20261206.md` — Define a guard-only, attempt-scoped QMP endpoint and disk-based input/output transport so the guest has no host control channel or shared host path.
+- `docs/IMPLEMENTATION_PLAN_20261203.md` — Correct the VM feasibility status to record a partial Clonezilla initramfs boot under QEMU TCG while keeping a complete Ubuntu guest unproven.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record the bounded local QEMU TCG boot probe and its non-product limits.
+- `CHANGELOG.md` — Record the QMP boundary clarification and partial VM probe.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record the QEMU TCG experiment's observed initramfs stage, exact limits and cleanup.
+- `CHANGELOG.md` — Record the bounded VM probe result and removal of its temporary ISO.
+- `docs/IP04B_ROOTLESS_DESIGN_PROPOSAL_20261206.md` — Clarify that guest networking was not tested by the QEMU TCG probe.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Clarify that the QEMU TCG probe did not test guest networking.
+- `CHANGELOG.md` — Record the corrected network-scope description for the VM probe.
+- `docs/IP04B_ROOTLESS_DESIGN_PROPOSAL_20261206.md` — Resolve QMP allowlist wording and require isolated parsing of untrusted guest export disks.
+- `CHANGELOG.md` — Record the QMP permission clarification and safe guest-export parsing requirement.
+- `docs/IP04B_ROOTLESS_DESIGN_PROPOSAL_20261206.md` — Specify the parser sandbox, read-only output disk, hostile input checks and host-side manifest validation required before importing guest output.
+- `CHANGELOG.md` — Record the independent review fix for guest export parser isolation.
+- `docs/IMPLEMENTATION_PLAN_20261203.md` — Record the verified Ubuntu guest boot and observed guest sandbox prerequisites while keeping product qualification gates open.
+- `docs/IP04B_ROOTLESS_DESIGN_PROPOSAL_20261206.md` — Update the VM candidate with the verified Ubuntu boot, guest TUN/userns/Bubblewrap observations and exact process lifecycle limits.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Add signed-image, TCG boot, guest prerequisite and QEMU cleanup evidence with explicit qualification limits.
+- `CHANGELOG.md` — Record the signed Ubuntu guest feasibility probe and its bounded evidence.
+- `docs/IP04B_ROOTLESS_DESIGN_PROPOSAL_20261206.md` — Require host-side QEMU confinement and attempt-bound immutable guest inputs, isolated scratch/work volumes, restart identity checks and host-verified exports in the VM alternative after independent review findings.
+- `docs/IMPLEMENTATION_PLAN_20261203.md` — Carry mandatory QEMU host confinement and attempt-bound data transfer into the IP-04B alternative investigation gates.
+- `CHANGELOG.md` — Record the independent review fixes to the VM candidate design.
+- `docs/IMPLEMENTATION_PLAN_20261203.md` — Record the owner's authorization to investigate a virtual-machine alternative when the current host cannot support nested sandboxing, while retaining qualification and IP-06 gates.
+- `docs/IP04B_ROOTLESS_DESIGN_PROPOSAL_20261206.md` — Describe a host-controlled, attempt-dedicated guest candidate and its ordered feasibility, security, recovery and provider qualification work; record observed host limits without claiming a working guest.
+- `CHANGELOG.md` — Record the proposed virtual-machine investigation and its unqualified status.
+- `docs/IP04B_ROOTLESS_DESIGN_PROPOSAL_20261206.md` — Record the owner's selection of a same-UID mandatory rootless sandbox direction and distinguish the direction recorded in the plan from a detailed sandbox design accepted for production; independent security acceptance, implementation, and qualification remain open.
+- `docs/IMPLEMENTATION_PLAN_20261203.md` — Reconcile IP-04B with the owner's selected same-UID rootless direction and retain independent review, control-surface isolation, identity/policy verification, exact recovery and provider-compatibility gates before production reliance.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record the exact renewed synthetic V-01 trial scope and safe account preflight outcome; Codex login alone does not establish subscription/billing, automatic review rejected `/usage` while Copilot showed a terminal setup prompt, and neither new provider request was made. Record the selected IP-04B direction without claiming qualification.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record the Copilot terminal setup prompt and automatic-review rejection without bypass, plus single-layer/nested Bubblewrap and systemd probe results with explicit non-product qualification limits.
+- `docs/HUMAN_DECISIONS.md` — Reconcile A-01 with the owner's 2026-12-07 authorization for one scoped recheck per primary profile, its account/billing precondition, and the fact that neither request was sent.
+- `docs/HUMAN_DECISIONS.md` — Update the A-01 preflight record with the exact Copilot terminal setup prompt, safe dismissal and automatic-review refusal to send `/usage`; no provider model request or Copilot setting change followed.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record the owner-authorized official GitHub user AI-credit usage API attempt, its redacted HTTP 404 result, and why it does not establish Copilot account identity or zero-overage eligibility.
+- `docs/HUMAN_DECISIONS.md` — Append the official read-only billing API result to A-01 preflight history; keep the account match, entitlement and no-extra-spend conditions unresolved.
+- `CHANGELOG.md` — Record the Billing API 404 preflight result and preserve the stop-before-provider-call boundary.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record the correctly versioned repeat of the owner-authorized read-only GitHub AI-credit usage query (HTTP 404) and document that the user endpoint cannot establish organization-billed Copilot entitlement or zero extra spend.
+- `docs/HUMAN_DECISIONS.md` — Clarify that the version-corrected read-only API retry still did not resolve Copilot account or billing eligibility.
+- `CHANGELOG.md` — Record the version-corrected Billing API retry and retain the no-provider-call boundary.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Add the redacted method/path template, explicit GitHub API version header, and HTTP status for the read-only Billing API observation; omit the account name and response body.
+- `CHANGELOG.md` — Record the redacted Billing API request details added for independent review.
+- `docs/HUMAN_DECISIONS.md` — Record the owner's subscription quota hard-stop assumption, no-loop direction, one-shot scope and read-only Copilot configuration authorization.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record the owner-directed quota handling and the redacted local Copilot config inventory; keep saved trust, account identity and production qualification unresolved.
+- `CHANGELOG.md` — Record the owner quota clarification and read-only configuration preflight without elevating fixture or local metadata to qualification evidence.
+- `docs/HUMAN_DECISIONS.md` — Clarify that the quota-query waiver does not waive account/route evidence or permit bypassing the production launch boundary.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Clarify that the quota-query waiver leaves account/route and isolation evidence gates intact.
+- `CHANGELOG.md` — Record the narrower scope of the quota-query waiver.
+- `docs/HUMAN_DECISIONS.md` — Clarify that PEACH uses user-configured CLI authentication and reviewer-agent fallback does not switch accounts, credentials or billing routes.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record the owner's distinction between CLI auth configuration and reviewer-agent fallback; keep actual route and account binding unverified.
+- `CHANGELOG.md` — Record the auth-route versus reviewer-agent fallback clarification.
+- `CHANGELOG.md` — Record the IP-04B plan reconciliation and updated rootless/Copilot feasibility evidence; clarify that the plan records the direction but independent security acceptance, implementation and qualification remain open.
+- `CHANGELOG.md` — Record the A-01 decision-ledger reconciliation and clarify that the newly authorized provider calls remain blocked at preflight.
+- `CHANGELOG.md` — Record the owner-selected rootless direction and the V-01 account-preflight blocker, with production qualification claims still withheld.
+- `tests/test_primary_adapters.py` — Add combined synthetic fixtures for the Codex `exec` and Copilot prompt role targets. Bind attestation, effective policy, account, host, isolation, workspace/candidate, session, run, attempt, stream and terminal evidence; reject mismatches. Fixtures remain unevaluated and do not invoke providers or qualify V-01/V-08/I-O.
+- `tests/test_reviewer_policy.py` — Add synthetic PBD-02 cases for inherited grants, saved trust, unknown policy state and exact configuration/candidate/attempt journaling. Verify private fixture journal modes and keep all observations fixture-only; no Copilot configuration or account is accessed.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record the 2026-12-07 local CLI version/mode observation and IP-05E applicability limits without changing historical V-01/V-05 verdicts. Production launch remains fail-closed; no current production qualification receipt is issued.
+- `CHANGELOG.md` — Record the IP-05E safe fixture/evidence inventory changes and their explicit non-qualification boundary.
+- `tests/test_primary_adapters.py` — Final fixture run passed (4 tests); adjacent adapter, profile, policy, stream and launch suites ran 202 tests, with 201 passed and one environment-dependent skip. The full suite ran 439 tests, with 437 passed and two environment-dependent skips. Fixture evidence remains synthetic and unevaluated.
+- `tests/test_reviewer_policy.py` — Added explicit unknown grant/layer rejection coverage; final focused fixture run passed (5 tests). Private journal checks cover only synthetic scope and do not qualify PBD-02.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record final IP-05E fixture validation. Changed-file Ruff, compileall and `git diff --check` passed. Repository Ruff retains the pre-existing F401 in `tests/test_raw_log_expiry.py:32`; the full suite ran 439 tests, with 437 passed and two environment-dependent skips.
+- `CHANGELOG.md` — Record final IP-05E fixture test counts, full-suite result, static checks and the pre-existing Ruff finding.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record the 2026-12-08 focused, adjacent, full-suite and static-check rerun; distinguish the two pre-existing repository Ruff findings and state the remaining IP-05E live-evidence blockers.
+- `CHANGELOG.md` — Record the validation rerun and IP-05E acceptance status update.
+- `docs/HUMAN_DECISIONS.md` — Append the bounded 2026-12-08 A-01 execution outcome without expanding authorization: one unclassified Codex attempt, no Copilot model call, no retry, and both private receipt references.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record the exact Codex attempt result, synthetic candidate reconciliation, Copilot 1.0.121 version drift, declined folder-trust prompt, private receipts, and the remaining IP-05E blockers without claiming V-01 or hardened qualification.
+- `CHANGELOG.md` — Record the A-01 execution update and bounded qualification outcome.
+- `docs/IMPLEMENTATION_PLAN_20261203.md` — Clarify that executable/version observations support traceability and evidence scope; CLI updates alone do not require pinning, downgrade, or block acceptance.
+- `docs/HUMAN_DECISIONS.md` — Record the successful read-only Copilot active-account listing from the project path, preserve the no-switch/no-model-call boundary, and leave model/billing route qualification unresolved.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Reconcile the Copilot account-query chronology, apply the owner's version-update direction, and state the limited post-query executable snapshot evidence without extending prior evidence or claiming provider qualification; clarify the receipt's account-entry count.
+- `CHANGELOG.md` — Record the version-policy clarification, Copilot account-preflight result, and limited post-query executable snapshot.
+- `peach/profiles.py` — Stop pinning an initial role to one CLI release; keep the observed executable version in per-attempt attestation.
+- `peach/adapters/base.py` — Require a non-empty per-attempt executable-version observation while comparing it to a profile only when an explicit version pin exists.
+- `tests/test_profile_contract.py` — Cover unpinned current CLI versions, required version observations, and optional explicit-version mismatch rejection.
+- `tests/test_primary_adapters.py` — Keep primary-role evidence fixtures synthetic while removing fixed Codex/Copilot release expectations.
+- `tests/test_codex_adapter.py` — Supply a synthetic observed executable version without imposing an initial profile release pin.
+- `tests/test_copilot_adapter.py` — Supply a synthetic observed executable version without imposing an initial profile release pin.
+- `CHANGELOG.md` — Record the default CLI-version pin removal and its evidence-contract tests.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record post-adjustment IP-05 test results, the two pre-existing repository Ruff findings, compileall, and the eight unrelated dummy-project failures exposed by root-level collection.
+- `CHANGELOG.md` — Record verification results after removing initial fixed CLI release pins.
+- `docs/HUMAN_DECISIONS.md` — Record the Owner-directed one-time Copilot retry after the trust update, its failed/incomplete result, and the no-retry boundary.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record the single Copilot CLI 1.0.121 attempt at the authorized model/effort, exact process/output/workspace observations, limited trust-flag semantics, and unresolved delivery/qualification evidence.
+- `CHANGELOG.md` — Record the Owner-authorized Copilot retry result and its explicit non-qualification boundary.
+- `docs/HUMAN_DECISIONS.md` — Record the Owner's additional same-scope Codex retry authorization and the repeated trust-related but unclassified result.
+- `docs/TECHNICAL_VALIDATION_RESULTS.md` — Record the additional Codex attempt, identical stderr digest, host execution boundary, unchanged workspace/config, and need to resolve exact project trust before another attempt.
+- `CHANGELOG.md` — Record the additional Codex attempt and pause before any trust-setting change or further provider call.
 - `peach/adapters/copilot.py` — Add typed initial and exact-resume Copilot review preparation, mandatory sandbox arguments, policy-conditional exact folder trust, full worktree/Git metadata binding, controller-bound policy lease checks, submission-time policy revalidation, effective candidate-read authorization, exact review-event source/payload checks, and a separate session-history provenance link for resume. Resume now validates the prior review's own history reference, and identical normalized events are idempotent by sequence while conflicting duplicates fail closed. The adapter remains non-launchable and does not qualify a provider path.
 - `tests/test_copilot_adapter.py` — Add local policy, linked-worktree metadata, controller lease, candidate grant/rule denial, session, review-event, terminal, stale-policy, and fake LaunchGuard fixtures for IP-05D; add prior-history-link, duplicate-event, and persisted schema-v1 journal regressions. All 23 focused tests pass. Tests do not read real Copilot configuration or start a provider.
 - `peach/reviewer_policy.py` — Expose the immutable policy requirements and persist optional exact controller run/attempt bindings in reviewer leases; schema v2 writes these fields while retaining schema v1 journal reads.

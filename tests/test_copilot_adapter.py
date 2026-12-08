@@ -94,6 +94,9 @@ def scope_for(profile: RoleProfile) -> SessionScope:
 def attestation_for(profile: RoleProfile) -> RuntimeAttestation:
     """Return complete matching synthetic Copilot runtime evidence."""
     pins = asdict(profile.pins)
+    pins["executable_version"] = (
+        pins["executable_version"] or "fixture-copilot-version"
+    )
     requested_provider = pins.pop("requested_provider")
     requested_model = pins.pop("requested_model")
     requested_effort = pins.pop("requested_effort")

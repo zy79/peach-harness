@@ -33,6 +33,17 @@
 
 现有审查编号下没有验证项因政策选择被取消。V-04 与 V-09 可共享验收 fixture，V-05 的恢复权限案例可与 V-08 共享，V-01 与 V-14 可复用一次运行的用量证据。无需为了验证而刻意耗尽真实额度，或为每条负路径发起真实请求。
 
+**HD-15 bootstrap scope (2026-12-07).** Before PEACH's first accepted
+self-iteration, the owner authorizes a supervised manual-equivalent path using
+the current user's configured CLI sequentially and a prompt-only read-only
+request for the reviewer. This does not change V-05's hardened read-only
+success criteria or establish PBD-02. For this temporary path, record the
+actual CLI mode and attempt, observe process exit, and compare the selected
+workspace before and after each role; persistent changes or uncertain exit
+pause the run. Do not treat a clean after-state as proof that writes were
+prevented. Complete the hardened V-05/PBD-02 work after IP-09 and before
+unattended or wider use. No VM or CLI configuration change is part of HD-15.
+
 ## 版本和共用证据
 
 当前参考证据来自 Codex CLI **0.172.0**（另有 **0.173.0** 源码参考）、GitHub Copilot CLI **1.0.118**（**1.0.119** 是随后发布的版本）、Pi **1.7.0**。Claude Code **2.1.334** 和 OpenCode **2.4.3** 是文档或源码参考，未本机验证。OpenCode V1 的相似接口不得代替 V2 验证。实验时记录实际可执行版本、所选运行模式、目标 Ubuntu 环境和版本，升级后重新评估变化的能力。版本是证据快照，选择实际支持版本仍须资格验证。

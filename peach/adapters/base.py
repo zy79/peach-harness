@@ -317,9 +317,12 @@ def validate_attestation(
 ) -> None:
     """Require complete observed attestation matching every mandatory pin.
 
-    An unset mandatory profile pin is itself a failed precondition. This keeps
-    a declared target with unknown account or isolation details from appearing
-    usable merely because a matching fixture was supplied.
+    An unset mandatory profile pin is itself a failed precondition, except
+    ``executable_version``: the observed version is required and retained for
+    attempt evidence, while the initial role profiles do not require a fixed
+    version string. This keeps a declared target with unknown account or
+    isolation details from appearing usable merely because a matching fixture
+    was supplied.
 
     Args:
         profile: The declared role profile whose values must be observed.
@@ -355,15 +358,19 @@ def _validate_pins(
         observed_fields = entry if isinstance(entry, tuple) else (entry,)
         pin_field = observed_fields[0]
         expected = getattr(pins, pin_field)
-        if not isinstance(expected, str) or not expected.strip():
+        if (
+            (not isinstance(expected, str) or not expected.strip())
+            and pin_field != "executable_version"
+        ):
             raise AdapterEvidenceError(
                 f"mandatory profile attestation pin is missing: {pin_field}"
             )
-        _validate_bounded_text(
-            expected,
-            f"profile attestation pin {pin_field}",
-            MAX_ATTESTATION_VALUE_BYTES,
-        )
+        if expected is not None:
+            _validate_bounded_text(
+                expected,
+                f"profile attestation pin {pin_field}",
+                MAX_ATTESTATION_VALUE_BYTES,
+            )
         for observed_field in observed_fields:
             observed = getattr(attestation, observed_field)
             if not isinstance(observed, str) or not observed.strip():
@@ -375,7 +382,7 @@ def _validate_pins(
                 f"runtime attestation {observed_field}",
                 MAX_ATTESTATION_VALUE_BYTES,
             )
-            if observed != expected:
+            if expected is not None and observed != expected:
                 raise AdapterEvidenceError(
                     "runtime attestation mismatch: "
                     f"{observed_field} (profile pin {pin_field})"

@@ -66,6 +66,18 @@ flowchart LR
 | State and control | Provides transactional stage changes and an audit trail. One runner owns the first-loop run. Read clients can disconnect and reconnect independently. |
 | Git service | Creates managed worktrees through controlled operations and mediates separately authorized publication. Agent and test processes have restricted Git access. |
 
+### Owner-authorized supervised bootstrap (HD-15, 2026-12-07)
+
+Until PEACH completes its first self-iteration at IP-09, the owner authorizes
+a temporary manual-equivalent path: invoke the user's already configured CLI
+as the current user, one role at a time, and include the review prompt's
+read-only instruction. Do not add a VM, create another account, copy
+credentials, or change CLI configuration to manufacture this mode. The prompt
+is not an access-control boundary. This path is supervised and does not claim
+V-05, PBD-02, enforced reviewer read-only, or hardened production readiness.
+The approved hardened requirements below remain the target for the post-IP-09
+hardening stage.
+
 A local SQLite store, private artifact directory and user-owned service or
 supervisor keep the first loop deployable without a database server, message
 broker or browser. SQLite transactions pair a transition with its audit event.
@@ -315,9 +327,11 @@ recorded gates for its candidate; review can miss defects.
 Role profiles are reusable, versioned selections of harness, executable,
 official interface/mode, requested provider/model/effort, account reference,
 billing class and role policy. Projects bind profiles and eligible backups
-to roles. Bind qualification to the executable identity and version, target
-host and isolation mode, adapter/protocol version, effective configuration
-and permission scope, authenticated account routing and billing class.
+to roles. Bind qualification to the executable identity and the version
+observed for that attempt, target host and isolation mode, adapter/protocol
+version, effective configuration and permission scope, authenticated account
+routing and billing class. The observed CLI version is traceability evidence;
+it is not a user-facing version pin unless the profile explicitly requires one.
 Profiles retain native credentials in supported stores. Qualification does
 not require a new API purchase where an eligible authorized route exists.
 
@@ -332,12 +346,14 @@ not require a new API purchase where an eligible authorized route exists.
 Treat CLI help, catalogs, history and arguments as discovery evidence.
 Attest requested versus effective values from qualified runtime signals
 where required for the role. A missing mandatory attestation, a mismatch,
-or an unqualified version/configuration change blocks the relevant path.
-Requalify affected capabilities after executable, policy, account,
-configuration, loaded extension, model mapping or protocol changes. Pin the
-supported runtime and check for unexpected upgrades at each launch and
-resume. Optional unknown telemetry remains visible. Disable implicit
-model/effort substitution and retries where the adapter can control them.
+or an unqualified relevant behavior or configuration change blocks the
+affected path. Record the executable and version observed for each attempt.
+An update alone does not require a downgrade or block use: assess whether it
+changes a relevant behavior, event/usage contract or effective policy, and
+requalify only the affected claims. Use an exact version pin only when the
+profile explicitly requires one. Optional unknown telemetry remains visible.
+Disable implicit model/effort substitution and retries where the adapter can
+control them.
 A mode whose hidden behavior conflicts with authorized workflow actions is
 ineligible.
 
@@ -553,7 +569,24 @@ policy inventory. Disable unneeded routes and qualify every enabled path.
 Pin allowed instructions and treat repository text and findings as
 untrusted input. Role prompts have no enforcement authority.
 
+HD-15 authorizes a temporary bootstrap exception through IP-09 and ending
+before IP-09H: use the exact
+CLI mode already used by the owner, under the current user, and ask the
+reviewer to remain read-only in its prompt. The prompt is not a permission
+boundary. This mode is supervised, serial, and limited to the owner-approved
+bootstrap scope. Compare the workspace state before and after each role;
+persistent unexpected changes or uncertain process exit pause the workflow
+for reconciliation. This does not satisfy this section's hardened contract or
+establish V-05/PBD-02. Complete the deferred hardening stage after IP-09 and
+before unattended or wider use.
+
 ### Copilot native sandbox launch and resume
+
+The historical V-05 result below applies only to its recorded explicit
+Copilot `--sandbox` configuration. It does not transfer to a prompt-only
+invocation. Do not force a different mode or modify the user's CLI settings to
+make the bootstrap appear qualified. Record the observed mode and keep the
+hardened PBD-02 qualification deferred.
 
 The owner selected Copilot native sandbox first. V-05 is **PASS** for the
 tested Copilot CLI 1.0.118 setup, including accurate reads, denial of tested

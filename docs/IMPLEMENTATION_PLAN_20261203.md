@@ -8,7 +8,9 @@ Draft for independent plan review and owner confirmation · 2026-12-03
 The baseline identities and review verdicts below describe the original
 reviewed snapshots. The 2026-12-07 owner-authorized self-review amendment in
 the current requirements, design and IP-06C is a subsequent change; it has
-not been independently reviewed or implemented by those prior verdicts.
+not been independently reviewed or implemented by those prior verdicts. The
+HD-15 manual-equivalent bootstrap amendment is also subsequent and is not
+covered by the original plan or design review verdicts.
 
 | Input | Verified baseline |
 | --- | --- |
@@ -41,9 +43,10 @@ V-REUSE before adoption.
 | Steps in source order | Executor | Required evidence at the boundary |
 | --- | --- | --- |
 | IP-01A through IP-07D, in source order | Authorized bootstrap implementer, independent reviewers and operator | One acceptance per execution step. IP-07A through IP-07D prove the CLI, pinned runner packaging, receipt import and deterministic dummy tests. |
-| **IP-08 — Accept V-11 and authorize the PEACH run** | Bootstrap implementer and operator qualify and seal the release. PEACH runs the dummy fixture. | **Exact bootstrap cutoff.** V-11 PASS, current runner and primary role qualification including PBD-02, acceptance of the verified bootstrap checkpoints, and recorded B-02/B-05 and live-run authority. Acceptance makes IP-09 the first unfinished step of the original PEACH plan. |
-| **IP-09 — Explain the next checkpoint in CLI status** | **Pinned bootstrap PEACH runner**, supervised, on an isolated PEACH candidate worktree | **First self-hosted step.** V-12 PASS requires exact-candidate work, independent zero-finding review, cumulative tests, durable acceptance, restart and resumption at IP-10A. |
-| IP-10A–C, IP-11A–C, IP-12A–C, IP-13A–B | PEACH, initially supervised | Qualify runner promotion and recovery. Complete extended workflow, history and human-gate evidence. Record the boundaries for unattended use. |
+| **IP-08 — Accept V-11 and authorize the PEACH run** | Bootstrap implementer and operator exercise the supervised manual-equivalent path. PEACH runs the dummy fixture. | **Bootstrap cutoff.** Complete the V-11 workflow exercise and record any HD-15 exception as `accepted_by_owner`, not ordinary PASS. Retain actual sequential CLI/process evidence, verified bootstrap checkpoints, and B-02/B-05 and one-shot live-run authority. Do not claim V-05/PBD-02 or hardened production readiness. Acceptance makes IP-09 the first unfinished step of the original PEACH plan. |
+| **IP-09 — Explain the next checkpoint in CLI status** | **Pinned bootstrap PEACH runner**, supervised, on an owner-approved PEACH candidate worktree | **First self-hosted pilot.** Exercise V-12 exact-candidate work, independent review, cumulative tests, durable checkpointing, restart and resumption at IP-09H. The HD-15 outcome is a bounded owner-accepted pilot checkpoint, not ordinary PASS or V-12 qualification. Use the manual-equivalent path only through this bounded step. |
+| **IP-09H — Harden reviewer and process boundaries** | PEACH after its first accepted self-run; owner-supervised implementation | Complete the deferred reviewer-policy and process-recovery hardening. Independently review the design and qualify the actual launcher, inherited grants/saved trust, cancellation/recovery and applicable I/O. PBD-02/V-05 and required recovery evidence gate any unattended or wider use. |
+| IP-10A–C, IP-11A–C, IP-12A–C, IP-13A–B | PEACH, initially supervised | Depends on IP-09H for any automatic or unattended role launch. Qualify runner promotion and recovery. Complete extended workflow, history and human-gate evidence. Record the boundaries for unattended use. |
 | IP-14A–B, IP-15A–B, IP-16A–B, IP-17A–B, IP-18, IP-19 and final validation | PEACH, under the same confirmed plan | Qualify Pi and the additional harnesses, prove automatic fallback, verify both 1.0 gates, then close the original plan and seal its report. Waiting on a gate preserves the PEACH checkpoint and executor. |
 
 ### Bring the bootstrap evidence into the original plan
@@ -284,15 +287,32 @@ step ID at a time, with milestone IDs available for progress and reporting.
 | Step | Depends on | Files or evidence to change | Required check and slice acceptance | Trace |
 | --- | --- | --- | --- | --- |
 | IP-04A | IP-03C | Launch intent, permits and ownership in `peach/supervisor.py` and `peach/launch_guard.py` | `test_launch_ownership.py`. Use controlled fixtures to reject a duplicate controller and stale permits, resolve workspace aliases and distinguish boot/PID/start-time identity. | R §§6, 11, 15–16. D §8. V-06. |
-| IP-04B | IP-04A | Actual Ubuntu containment, cancel and resume reconciliation in the same modules | `test_supervisor.py`. On the intended host, prove controlled exit, detached-writer detection, recovery across restart and fail-closed admission for uncertain ownership. Record the V-06 product receipt. | R §§6, 11, 16. D §8. V-06/V-07. |
+| IP-04B | IP-04A | Same-user supervised process ownership and recovery in `peach/supervisor.py` and `peach/launch_guard.py` | `test_supervisor.py`. For the HD-15 bootstrap only, launch the configured CLI under the current user's systemd scope, serialize attempts, observe exact unit/cgroup and process identity, stop only that scope, and preserve an unresolved checkpoint after uncertain exit. Record the limited V-06 evidence; do not claim hostile same-UID containment. | R §§6, 11, 16. D §§8, 10. V-06/V-07, HD-15. |
 | IP-04C | IP-04B | `peach/streams.py` | `test_streams.py`. Observe split role output, bounded framing, cancellation and reconnect with the existing attempt guard. Record local I/O evidence and carry real adapter-mode I/O trials to IP-05. | R §§12, 16. D §§8, 11–12. POC-07/I-O. |
+
+**Owner-authorized bootstrap mode (HD-15, 2026-12-07).** Before PEACH's first
+self-iteration, reproduce the owner's manual workflow with the already
+configured CLI under the current user, one process at a time. The reviewer
+prompt requests read-only behavior, but the bootstrap does not claim that
+filesystem or tool permissions enforce it. Do not copy credentials, change CLI
+login/configuration, add a VM, or automatically retry a failed provider call.
+Capture the selected workspace state before and after each role; persistent
+reviewer changes invalidate that review and require reconciliation. Keep the
+owner present for run approval, review and recovery. This is a temporary,
+scoped pilot and not a substitute for V-05/PBD-02, hardened containment or
+unattended qualification. IP-09 is the planned self-iteration cutoff; complete
+the deferred hardening design and qualification before unattended or wider
+use. The prior rootless/VM investigation is retained as deferred research in
+the [IP-04B proposal](IP04B_ROOTLESS_DESIGN_PROPOSAL_20261206.md), not a
+requirement for this bootstrap path.
 
 - **Dependencies** — IP-01, IP-03.
 - **Deliverables and files** — `peach/supervisor.py`,
   `peach/launch_guard.py` and `peach/streams.py` for durable launch intent,
   guard permits fenced against stale launchers, workspace/common Git and
-  configuration locking, qualified Ubuntu containment, incremental
-  role-tagged output, cancellation and restart reconciliation.
+  configuration locking, current-user systemd-scope tracking for the
+  supervised HD-15 path, incremental role-tagged output, cancellation and
+  restart reconciliation. Hard same-UID containment is deferred to IP-09H.
 - **Required tests** — `test_supervisor.py` exercises the launch gap,
   duplicate controller, boot/PID/start-time mismatch, controller crash,
   orphan and detached children, blocked termination, changed workspace and
@@ -300,12 +320,14 @@ step ID at a time, with milestone IDs available for progress and reporting.
   and silent streams, backpressure, late events and cancel/reconnect.
   Exercise the actual guard and containment on the target Ubuntu host,
   including a controlled restart or qualified equivalent Ubuntu setup.
-- **Acceptance and gates** — Prove that the guard cannot launch after its
-  permit is fenced, an unresolved intent blocks admission, and a verified
-  owned scope contains detached descendants. Require exit and an empty
-  owned scope before advancing. Retain candidate changes across restart
-  without signaling unrelated processes. Record production-path V-06 and
-  selected I/O evidence before dependent role or test launches.
+- **Acceptance and gates** — For HD-15, prove that stale permits and unresolved
+  intents block a second attempt, observe the exact user scope/cgroup and its
+  normal detached descendants, and stop only that scope. Require observed
+  process exit before advancing; uncertainty retains the checkpoint and
+  pauses. Retain candidate changes across restart without signaling unrelated
+  processes. Record bootstrap process and I/O evidence without claiming
+  hostile same-UID containment or production V-06. Complete those hardened
+  claims only after IP-09H.
 - **Trace** — Requirements §§6, 11–12, 15–16, RC-04/10/12. Design §§8, 11–12,
   15. Validation V-06/POC-04, V-07, POC-07/I-O.
 
@@ -316,41 +338,45 @@ step ID at a time, with milestone IDs available for progress and reporting.
 | IP-05A | IP-04C | `peach/profiles.py`, `peach/adapters/base.py` | `test_profile_contract.py`. Register versioned role bindings, reject mandatory attestation/policy mismatches, and correlate events and terminal evidence on fixture data. | R §§3–4, 16. D §§6, 10. V-01. |
 | IP-05B | IP-05A | `peach/adapters/codex.py`, `peach/sessions.py` | `test_codex_adapter.py`. Implement the Codex fresh/verified-resume and read-scoped handover paths, reject wrong or missing IDs and qualify the actual coding boundary and use mode under authorized trial scope. | R §§4, 7, 16. D §§6–8, 10. V-01/V-08. |
 | IP-05C | IP-05B | `peach/reviewer_policy.py` | `test_reviewer_rules.py`. Record and serialize user-level rule intent, verify effective grants and trust, protect until quiescent, and recover interrupted cleanup. Use local fixtures for this slice. | R §§8, 16. D §10. V-05/PBD-02. |
-| IP-05D | IP-05C | `peach/adapters/copilot.py` and existing policy/session interfaces | `test_copilot_adapter.py`. Integrate initial and exact-resume invocation, mandatory `--sandbox`, qualified trust behavior and independently attributable review events. Reject missing policy and provenance. | R §§7–8, 16. D §§6–7, 10. V-05/PBD-02/V-08. |
-| IP-05E | IP-05D | Production role qualification fixtures and private receipts | `test_primary_adapters.py` and `test_reviewer_policy.py`. Observe the actual supported modes, prove PBD-02 including inherited grants and saved trust, and produce current V-01 applicability, V-08 and I/O evidence. Limit edits to qualification fixtures and evidence. | R §§3–4, 7–8, 12, 16. D §§6–8, 10, 15. V-01/V-05/PBD-02/V-08, POC-07/I-O. |
+| IP-05D | IP-05C | `peach/adapters/copilot.py` and existing session interfaces | `test_copilot_adapter.py`. Build initial and exact-resume argv to match the user's already configured manual CLI mode, preserve exact session provenance, and do not modify user configuration. The hardened `--sandbox`/policy contract remains for IP-09H; bootstrap prompt-only behavior is not hard isolation. | R §§7–8, 16. D §§6–7, 10. Bootstrap mode under HD-15; hardened V-05/PBD-02 at IP-09H. |
+| IP-05E | IP-05D | Manual-equivalent role qualification fixtures and private receipts | `test_primary_adapters.py` and `test_reviewer_policy.py`. Qualify the exact user-configured CLI modes used by the supervised bootstrap, including current V-01 applicability, exact resume where used, sequential process/I-O observations and workspace before/after reconciliation. The reviewer prompt requests read-only behavior; fixtures and prompt inspection do not prove write prevention. PBD-02 remains a later hardening gate. Record the executable/version actually observed for traceability; do not pin or downgrade a user's CLI solely because it updated. Assess whether an update changes relevant behavior or invalidates evidence, and scope evidence to what was actually observed. | R §§3–4, 7–8, 12, 16. D §§6–8, 10, 15. V-01, applicable V-08/I-O; V-05/PBD-02 deferred for hardened mode. |
 
 - **Dependencies** — IP-03, IP-04.
 - **Deliverables and files** — `peach/profiles.py`, `peach/sessions.py`,
   `peach/adapters/{base,codex,copilot}.py` and
-  `peach/reviewer_policy.py` for official role adapter contracts,
+  `peach/reviewer_policy.py` for role adapter contracts,
   normalized verified events, profile/account/billing pins, fresh and exact
-  resume modes, and the production launcher and permission rule lifecycle.
+  resume modes, the supervised manual-equivalent launcher and the deferred
+  hardened permission rule lifecycle.
   Initial targets are Codex `gpt-6-luna`/`xhigh` and Copilot CLI
   `mai-code-2-flash`/`max`, scoped to presently qualified routes.
+CLI versions are observations for evidence identity, not user-facing pins;
+an update alone does not require a downgrade or become an acceptance blocker.
+Reassess only the affected claims when an update changes a relevant behavior or
+contract, and do not extend evidence beyond the executable/version and mode
+actually observed.
 - **Required tests** — `test_primary_adapters.py` covers runtime attestation,
   terminal provenance, incorrect/truncated IDs, wrong account or worktree,
   creation-on-miss, phase overrides and scoped handover.
-  `test_reviewer_policy.py` exercises initial and resumed launches,
-  inherited approvals, saved trust, unknown effective layers, concurrent
-  edits, failed rule application/cleanup and abrupt exit. Run target-host
-  qualification of the actual integrated launchers. Verify the coder's
-  writes, denial of protected paths and exact fix/handover resume, plus
-  reviewer candidate reads, scratch writes and protected-write and
-  unauthorized read/egress denial across enabled file, shell, child,
-  hook, plugin and MCP routes as applicable.
-- **Acceptance and gates** — PBD-02 must pass on the actual Copilot
-  launcher and policy. Explicitly launch and resume with `--sandbox` and
-  verified user-level read-only rules. Establish the inherited-grant and
-  saved-trust cases or prove exclusion under the qualified scope. Keep the
-  rule intent durable, protections active until quiescence, and cleanup
-  verified and scoped to launcher-owned changes. Qualify candidate,
-  worktree, linked/common Git, control, credential and unrelated-path
-  boundaries. Missing evidence fails closed, and mid-attempt uncertainty
-  quarantines the evidence. Record current V-01 route/account/billing
-  evidence, applicable V-08 and I/O receipts, and the qualified
-  configuration and host. Obtain separate authority for live requests
-  and DC-01 before relying on native history. Use A-02 if the proposed
-  primary profile, role or scope must change.
+  `test_reviewer_policy.py` preserves fixtures for initial/resumed launches,
+  inherited approvals, saved trust, unknown layers, concurrent edits and
+  interrupted rule cleanup; these are hardening-contract fixtures, not the
+  HD-15 bootstrap acceptance. Run target-host observation of the exact
+  integrated CLI modes, process scope, session binding, prompt and workspace
+  before/after state. Defer enforced protected-write and read/egress denial
+  across tool, child, hook, plugin and MCP routes to IP-09H.
+- **Acceptance and gates** — For the HD-15 bootstrap only, record the actual
+  CLI executable/version, adapter mode, user-configured account/configuration
+  reference, host, workspace/candidate, attempt, prompt, session and observed
+  process/I-O facts. Run one role at a time. Compare workspace state after
+  review; any persistent change or uncertain process result pauses acceptance
+  and requires reconciliation. Do not call this enforced read-only, PBD-02,
+  V-05 or hardened production qualification. Preserve the existing one-shot
+  synthetic provider authorization and stop on the first failure without
+  retries. Defer effective inherited-grant/saved-trust denial, hard read-only
+  and same-UID boundary proof to the post-IP-09 hardening phase. Obtain
+  applicable B-02/B-05 and DC-01 before real-project data or relying on native
+  history. Use A-02 if the proposed primary profile, role or scope must change.
 - **Trace** — Requirements §§3–4, 7–8, 10–12, 16, RC-01/02/05–07/14. Design
   §§6–10, 15. Validation V-01, V-05/PBD-02, V-06, V-08, V-13, POC-07/I-O.
 
@@ -460,14 +486,17 @@ step ID at a time, with milestone IDs available for progress and reporting.
   applicable live authority for that turn. Use the primary profiles in
   the main trial. Record Git publication as unavailable or skipped. The
   fixture's commit/push and failure scenarios are separate V-10 trials.
-- **Acceptance and gates** — V-11 PASS needs two ordinary PASS acceptances,
-  final dummy report, actual cumulative test receipts, minor finding repair
-  and clean re-review, regression block, reconciliation/restart evidence,
-  manual switching, and process/containment receipts proving sequential
-  agents. Require qualified `R0`, current production V-06 and role/test
-  protections, V-01 applicability, PBD-02 on the exact production Copilot
-  launch and resume path, applicable V-08 and selected I/O evidence. Recheck
-  the production fingerprints after changes. The owner confirms B-02 for
+- **Acceptance and gates** — Ordinary V-11 PASS still needs two ordinary PASS
+  acceptances, final dummy report, actual cumulative test receipts, minor
+  finding repair and clean re-review, regression block, reconciliation/restart
+  evidence, manual switching, sequential process receipts, qualified `R0`,
+  production V-06 and role/test protections, V-01 applicability, PBD-02 on
+  the exact production Copilot launch/resume path, applicable V-08 and selected
+  I/O evidence. Under HD-15, the initial dummy exercise may instead be recorded
+  as a bounded `accepted_by_owner` bootstrap pilot checkpoint; it does not
+  clear V-11, PBD-02 or production qualification. Do not proceed to IP-09 if
+  its required trial scope or process evidence is missing. Recheck production
+  fingerprints after changes. The owner confirms B-02 for
   PEACH and B-05 for this exact PEACH plan and cumulative checks, the base
   and bootstrap state, operator supervision, and applicable live account,
   data and billing authority before the first self-hosted launch. DC-01
@@ -497,8 +526,15 @@ step ID at a time, with milestone IDs available for progress and reporting.
   write state or launch anything. Re-run all applicable imported checks
   with this suite on the exact self-hosted evaluation.
 - **Acceptance and gates** — `R0` drives implementation, seal, observed
-  cumulative checks, independent Copilot review and any required fixes with
-  fresh test and review evidence. IP-09 requires ordinary PASS. During the
+  cumulative checks, independent review and any required fixes with fresh
+  test and review evidence. The HD-15 first self-hosted run is a bounded,
+  supervised owner-accepted pilot checkpoint, not ordinary PASS or V-12
+  qualification. It still requires the current candidate, all mandatory
+  cumulative tests, recorded review findings/dispositions, workspace and
+  restart reconciliation, and any applicable live authorization. After this
+  single pilot, stop at IP-09H; do not use the prompt-only path for another
+  self-hosted step. IP-09H is required before ordinary PASS, unattended use or
+  wider use. During the
   V-12 trial, restart `R0` after sealing and tests and before valid review
   acceptance. Verify the same revision, candidate, evaluation, pending
   transition, findings and receipts, and continue after quiescence and

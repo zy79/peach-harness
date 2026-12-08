@@ -1,9 +1,22 @@
 # IP-04B Rootless Containment Design Proposal
 
-Date: 2026-12-06 (Australia/Melbourne)  
-Status: **Proposed; not qualified or substituted for the approved design.**
-Owner decision: **Pending**; the proposal must not replace the approved
-distinct-identity/system-service-broker design until it is explicitly approved.
+Date: 2026-12-06 (Australia/Melbourne); owner directions recorded 2026-12-07
+Status: **Deferred hardening candidate after the first PEACH self-iteration.
+It is not the bootstrap launch path, and its detailed sandbox design is not
+accepted as a qualified implementation design.**
+Earlier owner direction: **Pursue a same-UID role inside a mandatory rootless
+sandbox, prioritizing a simple deployment.** HD-15 later deferred this
+candidate for the supervised manual-equivalent bootstrap. Neither direction
+establishes a qualified boundary or authorizes unattended launch.
+
+**Bootstrap scope update (HD-15, 2026-12-07).** The owner later authorized a
+supervised manual-equivalent path through PEACH's first self-iteration: invoke
+the already configured CLI as the current user, one process at a time, and
+ask the reviewer to remain read-only in its prompt. This proposal's mandatory
+same-UID sandbox and VM alternative are therefore deferred hardening research,
+not prerequisites for that temporary path. They remain relevant before
+unattended or wider use. The interim path does not qualify hardened isolation,
+V-05 or PBD-02.
 
 ## Decision and scope
 
@@ -13,10 +26,13 @@ of a PEACH service. This rules out the root-broker assumption made during the
 IP-04B implementation attempt. The approved design already calls for an
 unprivileged guard; this proposal clarifies how to investigate that boundary.
 It does not relax the approved ownership, recovery, or single-writer criteria.
-It does propose changing the previously requested implementation constraint
-of a distinct host role identity or a system-service broker: the alternative
-is a qualified kernel-enforced sandbox around a same-UID role. That change
-must be reviewed and confirmed explicitly before implementation relies on it.
+It proposes changing the previously requested implementation constraint of a
+distinct host role identity or a system-service broker: the alternative is a
+qualified kernel-enforced sandbox around a same-UID role. The owner confirmed
+this direction on 2026-12-07. The implementation plan originally recorded
+that direction and its gates. HD-15 now defers this candidate until after the
+first self-iteration; the post-bootstrap hardening architecture remains to be
+selected and independently accepted before unattended use.
 
 The existing IP-04B production launch remains disabled. The current registry
 and recovery-permit operation are not a protected broker or production recovery
@@ -112,6 +128,104 @@ a weaker sandbox or a profile switch hidden from the operator.
 
 ## Durable admission and recovery contract
 
+### Virtual-machine alternative to investigate
+
+The owner authorized a plan change when the current host cannot support the
+original composition. Investigate an attempt-dedicated Ubuntu guest as the
+outer boundary, with the trusted controller, durable ledger and candidate
+store on the host. The guest receives only an attempt-specific candidate and
+approved inputs; no host home directory, control socket, registry, Git common
+directory or credential store is mounted into it. The reviewer receives a
+read-only candidate and a separate writable scratch area. Coders need a
+separately qualified writable workspace and controlled export of changes.
+Copilot's native sandbox remains enabled inside the guest. Provider login and
+session state need a supported, explicitly authorized guest provisioning
+method and must not be copied or exposed merely to make the trial work.
+
+The host guard must own and identify the exact VM process and persistent
+attempt storage, fence admission before guest execution, and establish that
+the VM has stopped before accepting exports or starting a replacement writer.
+The QEMU monitor is itself host code with the user's host privileges. Run it
+inside a mandatory, independently verified host-side sandbox that denies
+access to the controller, ledger, all host control sockets except the exact
+attempt-scoped QMP endpoint below, home directory, credentials, unrelated
+host paths and host systemd/cgroup controls. Expose only read-only
+firmware/kernel inputs, the attempt's disk images, and the narrowly scoped
+input/output channel. Constrain its devices, syscalls, inherited descriptors
+and network routes. A guest boundary alone does not contain QEMU or a QEMU
+escape. Test QEMU's host-side denials and cleanup, including attempted access
+through guest devices and monitor/control interfaces.
+
+The host guard is the only QMP client. Place the attempt-specific QMP Unix
+socket in a guard-owned runtime directory and expose that exact endpoint to
+QEMU's host sandbox; do not mount it or its directory into the guest. The
+guest receives no QMP endpoint and cannot request launch, resume, cancellation,
+or export through it. The host guard verifies peer/process identity before
+issuing bounded QMP operations; an unavailable or ambiguous response leaves
+the attempt unresolved. Transfer candidate input through an immutable
+read-only virtual disk and collect output from an attempt-bound separate disk
+only after the guard has verified that QEMU stopped. Parse that untrusted disk
+read-only in a separate mandatory host sandbox with no network, credentials or
+inherited descriptors and no access to the controller, ledger, candidate
+store, host `/proc`, signal targets, Unix sockets, user bus or cgroup controls.
+Treat parser output as untrusted too: the host independently validates the
+attempt ID, candidate digest, manifest schema, paths, file types and size limits
+before applying any export. Test parser denial of host control routes and
+malformed disk/filesystem inputs. Do not add host directory shares to provide a
+control or export shortcut.
+
+Bind an immutable candidate input, a distinct reviewer scratch volume or
+coder work volume, and every disk overlay to the host-ledger attempt ID and
+content digest. Never share host candidate paths or Git metadata into the
+guest. On restart, verify the host-side VM process identity, disk identity,
+attempt generation and candidate digest before resuming; ambiguous or rolled
+back state requires reconciliation. The guest cannot authorize an export: the
+host accepts output only after the exact VM is stopped and quiescent, then
+validates the attempt-bound manifest and permitted paths before applying it to
+the candidate. Guest agent output is untrusted until bound to the attempt;
+guest-local process claims alone cannot establish host-side quiescence.
+Network access, provider authentication, guest escape and the transport for
+inputs, output and cancellation all require explicit design and qualification.
+
+Proceed in this order: (1) identify a trusted Ubuntu image and demonstrate
+disposable boot, restart and isolated storage on the target host; (2) establish
+guest network and native sandbox prerequisites without weakening the host;
+(3) design and independently review host-side QEMU confinement, immutable
+attempt data, host/guest admission, fencing, recovery, export validation,
+credentials and egress; (4) implement the product boundary and run adversarial
+and restart tests for V-06/V-07; (5) qualify the exact Codex and Copilot launch
+and resume paths, including PBD-02, V-08 and applicable I/O.
+Record the exact host, guest, versions and attempts throughout. This route is
+viable only if each stage succeeds; an image, user-mode networking, or QEMU's
+presence alone does not establish it. A guest account or provider request
+requires applicable owner authorization and trial scope before use.
+
+On 2026-12-07 this environment reports QEMU 8.2.2, but `/dev/kvm` and
+`/dev/net/tun` are not visible on the host. An Ubuntu 24.04.5 cloud image was
+downloaded from the official release repository after verifying the signed
+SHA256 manifest with the local Ubuntu cloud image keyring. A disposable qcow2
+overlay booted through cloud-init under TCG with QEMU user networking set to
+`restrict=on`, a read-only seed disk and no host directory shares. Cloud-init
+completed and the guest shut down. A read-only guest probe found
+`/dev/net/tun`, `apparmor_restrict_unprivileged_userns=1` and no installed
+Bubblewrap binary. No provider request or guest external request was made.
+
+This establishes a basic guest boot and shows that the guest can expose a TUN
+device even though the host cannot. It does not qualify Copilot's sandbox:
+Bubblewrap is absent and the guest's unprivileged user namespace restriction
+still needs a real sandbox test. QEMU host confinement, QMP, guest data
+boundaries, egress denial, role sessions, recovery and product integration
+remain unverified. An earlier boot was stopped after cloud-init completed;
+the QEMU process remained alive after its command session ended and was found
+by its exact overlay use and terminated by PID. The follow-up guest used
+cloud-init poweroff and QEMU exited normally. This confirms the product
+supervisor must prove exact VM process termination rather than infer it from
+frontend/session exit. QEMU's QMP socket and port-forward binds were rejected
+by the managed execution sandbox, so those host control paths remain untested.
+The existing same-UID candidate remains available for comparison; neither
+candidate changes the fail-closed production state or existing qualification
+requirements.
+
 1. Before any role command executes, persist the attempt and exact preassigned
    unit and expected cgroup, host and boot, and guard identity. Persist the
    systemd-reported ControlGroup and process PID/start time, process group and
@@ -167,10 +281,17 @@ code is test-only unless a separately qualified product authority replaces it.
   PASS remains scoped to its recorded experiments; no product V-06 or V-07
   PASS follows from this proposal or from a same-UID scope probe.
 
-The proposal needs independent design/security review and owner confirmation
-before replacing the approved design or implementation plan. Subsequent product
-implementation and qualification remain IP-04B work; IP-04C is not authorized
-by this proposal.
+The first independent design/security review (2026-12-07) judged this a
+coherent candidate but not implementation-ready: independent guard/policy
+verification, exact recovery/quiescence and a supported Copilot integration
+remain open. The implementation plan records the owner's direction and gates;
+its amendment received independent documentary review, which does not accept
+the detailed sandbox design for production. Independent security acceptance
+of the sandbox and control design remains required before production reliance.
+Product implementation and qualification remain IP-04B work. Until the
+same-UID boundary is implemented and qualified, the production launcher
+remains fail-closed; this decision does not establish PBD-02, V-06, V-07 or
+production readiness. IP-04C is not authorized by this proposal.
 
 ## References
 

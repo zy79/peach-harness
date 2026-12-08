@@ -24,9 +24,10 @@ class ProfileError(ValueError):
 class AttestationPins:
     """Requested values and expected runtime identity pins for a role profile.
 
-    ``None`` means that the value has not yet been bound by an authorized
-    configuration or qualification decision. Contract validation treats an
-    unset mandatory pin as missing evidence and fails closed.
+    ``None`` means that the profile does not have a static expected value.
+    Mandatory identity and policy pins still fail closed when unset. The CLI
+    executable version is the exception: it must be observed and recorded for
+    every attempt, but the initial role profiles do not pin a specific release.
     """
 
     executable: str | None
@@ -125,7 +126,7 @@ _ROLE_PROFILE_BINDINGS: dict[ProfileRole, RoleProfile] = {
         pins=AttestationPins(
             executable="codex",
             executable_identity=None,
-            executable_version="0.172.0",
+            executable_version=None,
             interface="exec",
             requested_provider=None,
             requested_model="gpt-6-luna",
@@ -151,7 +152,7 @@ _ROLE_PROFILE_BINDINGS: dict[ProfileRole, RoleProfile] = {
         pins=AttestationPins(
             executable="copilot",
             executable_identity=None,
-            executable_version="1.0.118",
+            executable_version=None,
             interface="prompt",
             requested_provider=None,
             requested_model="mai-code-2-flash",

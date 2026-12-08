@@ -51,11 +51,13 @@ def complete_profile(role: str = "coder") -> RoleProfile:
 def attestation_for(profile: RoleProfile) -> RuntimeAttestation:
     """Build synthetic matching attestation evidence for ``profile``."""
     pins = asdict(profile.pins)
+    executable_version = pins.pop("executable_version") or "fixture-cli-version"
     provider = pins.pop("requested_provider")
     model = pins.pop("requested_model")
     effort = pins.pop("requested_effort")
     return RuntimeAttestation(
         **pins,
+        executable_version=executable_version,
         requested_provider=provider,
         effective_provider=provider,
         requested_model=model,
@@ -133,13 +135,13 @@ class ProfileBindingTests(unittest.TestCase):
         self.assertEqual(BASE_ADAPTER_CONTRACT.protocol_version, "1")
         self.assertEqual(coder.profile_id, "codex-primary-coder")
         self.assertEqual(coder.version, 1)
-        self.assertEqual(coder.pins.executable_version, "0.172.0")
+        self.assertIsNone(coder.pins.executable_version)
         self.assertEqual(coder.pins.interface, "exec")
         self.assertEqual(coder.pins.requested_model, "gpt-6-luna")
         self.assertEqual(coder.pins.requested_effort, "xhigh")
         self.assertEqual(reviewer.profile_id, "copilot-primary-reviewer")
         self.assertEqual(reviewer.version, 1)
-        self.assertEqual(reviewer.pins.executable_version, "1.0.118")
+        self.assertIsNone(reviewer.pins.executable_version)
         self.assertEqual(reviewer.pins.interface, "prompt")
         self.assertEqual(reviewer.pins.requested_model, "mai-code-2-flash")
         self.assertEqual(reviewer.pins.requested_effort, "max")
@@ -195,6 +197,30 @@ class ProfileBindingTests(unittest.TestCase):
             )
         with self.assertRaisesRegex(AdapterEvidenceError, "reference is required"):
             validate_attestation(profile, replace(matching, evidence_reference=" "))
+
+    def test_cli_version_is_required_per_attempt_but_not_fixed_by_initial_profile(
+        self,
+    ) -> None:
+        profile = complete_profile()
+        matching = attestation_for(profile)
+        self.assertIsNone(profile.pins.executable_version)
+
+        validate_attestation(
+            profile,
+            replace(matching, executable_version="newer-fixture-cli-version"),
+        )
+        with self.assertRaisesRegex(AdapterEvidenceError, "runtime attestation is missing"):
+            validate_attestation(profile, replace(matching, executable_version=" "))
+
+        explicitly_pinned = replace(
+            profile,
+            pins=replace(profile.pins, executable_version="approved-fixture-version"),
+        )
+        with self.assertRaisesRegex(AdapterEvidenceError, "mismatch: executable_version"):
+            validate_attestation(
+                explicitly_pinned,
+                replace(matching, executable_version="newer-fixture-cli-version"),
+            )
 
     def test_executable_host_and_configuration_pins_are_mandatory(self) -> None:
         profile = complete_profile()

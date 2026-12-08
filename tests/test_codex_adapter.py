@@ -75,6 +75,7 @@ def scope_for(profile: RoleProfile) -> SessionScope:
 def attestation_for(profile: RoleProfile) -> RuntimeAttestation:
     """Build complete matching fixture attestation for a role profile."""
     pins = asdict(profile.pins)
+    pins["executable_version"] = pins["executable_version"] or "fixture-codex-version"
     provider = pins.pop("requested_provider")
     model = pins.pop("requested_model")
     effort = pins.pop("requested_effort")
@@ -389,7 +390,6 @@ class CodexFreshAndResumeTests(unittest.TestCase):
             {"profile_id": "caller-selected-codex"},
             {"version": 2},
             {"pins": replace(self.profile.pins, executable="other-codex")},
-            {"pins": replace(self.profile.pins, executable_version="9.9.9")},
             {"pins": replace(self.profile.pins, requested_model="other-model")},
             {"pins": replace(self.profile.pins, requested_effort="high")},
         )
