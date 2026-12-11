@@ -1,17 +1,475 @@
 # PEACH Project Context
 
-Last updated 2026-12-07 (Australia/Melbourne)
+Last updated 2026-12-11 (Australia/Melbourne)
 
 This document is a navigation and session-handover aid. It does not replace
 the approved requirements, owner decisions, validation evidence, or reviews.
 
+Current IP-06E checkpoint: R22 returned `VERDICT: PASS` at 22/30 attempts.
+The original report and assessment are preserved at
+`.reviews/IP-06E/round_22_review.md` and `round_22_assessment.md`. The
+assessment validates the PASS, confirms R21 and earlier review regressions
+remain closed, and distinguishes prior validation evidence from product-run
+evidence. The required six-suite command passed 382 tests in 1161.673 seconds;
+Ruff lint/format, compile, and diff checks passed. Post-review integrity
+confirms 84 candidate files and 269 review inputs unchanged, matching
+repository identity, and the excluded user document unchanged and absent.
+R22 revision-01's wildcard path-checker false positive did not consume an
+attempt; revision 02 and the final revision-03 gate passed. A protocol
+reassessment corrects the first local heading-check false positive without
+editing the original report. IP-06E's implementation-step quality gate passes.
+Synthetic evidence does not establish actual product-run occurrence; V-11
+remains pending and no PEACH product run is evidenced. Do not start IP-07A or
+integration without separate authorization.
+
+R21 had two preserved local preflight failures before Copilot was invoked:
+the first prompt omitted exact output filenames, and the second checker failed
+to normalize a Markdown line break in a required phrase. Neither consumed an
+attempt. Revision 03 corrected both issues and R21 later completed; see the
+original failure records, assessment, and final integrity evidence in
+`.reviews/IP-06E/`.
+
+R19's initial prompt-section preflight failed before Copilot invocation and
+did not consume an attempt. Corrected revision 02 passed the full preflight,
+then automatic approval rejected the `--allow-all` command before Copilot
+started because it used the live repository as its working directory. R19 is
+consumed as attempt 19/20; it produced no report, finding, or verdict. The
+first post-check had false differences because it looked for eleven historical
+files outside their isolated snapshot and omitted three repository identity
+fields. The preserved reassessment and reconciliation
+(`.reviews/IP-06E/round_19_assessment_reassessment.md` and
+`.reviews/IP-06E/round_19_integrity_reconciliation_revision_02.json`) rechecked all 84
+candidate files, 204 review inputs, full repository identity, snapshot
+inventory, and excluded user-document hash as unchanged. IP-06E R20 completed as attempt 20/20. Copilot exited 0 and returned
+`VERDICT: FAIL`; `.reviews/IP-06E/round_20_assessment.md` validates three
+reproducible defects: cross-domain receipt/check-stage attempt-ID reuse,
+nullable review-event attempt binding, and public acceptance of an evaluation
+after final step acceptance. Synthetic probes establish code behavior, not
+actual product-run occurrence; no PEACH product run is evidenced and V-11
+remains pending. The original report is preserved at
+`.reviews/IP-06E/round_20_review.md`; the required sections and final verdict
+are present, but extensive progress narration violates the report protocol.
+The post-invocation integrity check confirms the 84 candidates, 233 review
+inputs, repository identity, and unrelated user file remained unchanged; four
+Ruff cache files were added only to the isolated snapshot. Three local R20
+preflight checker failures did not consume review attempts; the final gate
+passed. At round 20, the then-current 20-attempt limit was exhausted and
+IP-06E was not qualified. On 2026-12-11 the Owner extended IP-06E to 30 total
+review attempts; rounds 01–20 remain consumed and round 21 is next. Remediate
+the three R20 findings, then compare the changes against all prior IP-06E
+findings and regression coverage before another independent review. This
+authorization is limited to IP-06E and does not authorize IP-07A or integration.
+
 On 2026-12-07 the owner added coder self-review before independent review
 after each implementation or fix. RC-17, design §4 and IP-06C–E record the
-amendment and its planned checks. It is not yet implemented or independently
-reviewed; earlier baseline review verdicts do not cover it. Review the
-amendment before treating it as independently qualified. The implementation
-status notes below are historical and need reconciliation with the current
-repository and review evidence before selecting the next execution step.
+amendment. IP-06C passed in round 23 and IP-06D passed in round 06. The Owner
+authorized IP-06E and confirmed IP-04A–IP-04C complete; separate IP-04B
+product-qualification limits remain. IP-06E round 13 returned FAIL at 13/20
+attempts. Its assessment validates two Copilot findings and one additional
+self-review finding: schema-v1 migration could let a terminal event authorize
+a report without accepted-step history; ambiguous JSON could make a
+plan-bound run appear generic; and multiple start references could hide a
+plan binding. Synthetic probes reproduce all three code paths. R03-F04
+concerned reportless legacy migration and remains distinct. Historical source
+snapshots establish that these paths predate R13 remediation, but do not show
+whether they occurred in product use. V-11 is pending and no PEACH product
+run is evidenced. Public-schema findings recurred in R09–R12 with concrete
+progress. R13 adds schema-v1 migration provenance and exact retained
+accepted-event matching, strict JSON parsing, and inspection of every start
+reference. It preserves generic completion without start evidence or with
+readable non-binding references, and supports schema-v2 report loading after
+migration and raw-log expiry. Ten focused regressions and the required
+six-suite command pass; the latter ran 355 tests in 981.982 seconds. Ruff
+lint, formatting on the ten modified Python files, compileall, diff, and the
+excluded user-document hash checks pass. Repository-wide formatting reports
+the same 27 files as the R13 pre-remediation snapshot; those unrelated
+formatting differences were left untouched. Self-review found no further
+in-scope issue. The Copilot report protocol deviation and unchanged
+post-review integrity are recorded in the R13 artifacts. See
+`.reviews/EXECUTION_STATE.md` and `.reviews/IP-06E/`.
+
+## Current Implementation Execution (2026-12-11)
+
+- IP-06E R22 completed at 22/30 attempts with one final `VERDICT: PASS`;
+  see `.reviews/IP-06E/round_22_review.md` and
+  `.reviews/IP-06E/round_22_assessment.md`. The required six-suite command
+  passed 382 tests (1161.673 seconds); focused historical controls, Ruff,
+  format, compile and diff checks passed. The post-review integrity record
+  confirms all 84 candidate files and 269 review inputs unchanged and the
+  excluded user document unchanged and absent. R21-F01/R13-SR01,
+  R21-F02/R17-F02, R21-F03, and the earlier report/lifecycle findings remain
+  resolved. Product-run occurrence is not established; V-11 remains pending.
+  IP-06E's implementation-step quality gate passes. Do not start IP-07A or
+  integration without separate authorization.
+
+- IP-06E R21 returned `VERDICT: FAIL` at 21/30 attempts. Its original report,
+  assessment, exit status, protocol check and integrity record are preserved in
+  `.reviews/IP-06E/`. All 84 candidate hashes and 251 review-input hashes match
+  the isolated pre-invocation snapshot; branch, HEAD and tracked diff match;
+  the excluded user document is unchanged. Independent probes reproduced
+  three findings. R21-F01 is a mixed run-start public-replay residual of
+  R13-SR01. R21-F02 is an unresolved qualification-status portion of R17-F02;
+  the permissive status/verifier check is present in R17, R18 and R20
+  snapshots, so it was not reintroduced by R20. R21-F03 is a separate
+  malformed `run_state.stage` error boundary, adjacent to R15/R18 parser
+  normalization but not reported there; its source predates R17. The R21
+  assessment was saved before code changes. Remediation and self-review now
+  pass: 8 focused tests and the required six-suite command (382 tests in
+  1451.257 seconds), plus Ruff, format, compile and diff checks. The
+  qualification fixture now records its positive verifier status explicitly.
+  R22 is next at 22/30 attempts (21 consumed). V-11 remains pending, no PEACH product run is
+  evidenced, and IP-06E is not qualified. Do not start IP-07A or integration.
+
+- IP-06E R20 remediation and self-review were complete at 20/30 attempts. The
+  required six-suite run passed 376 tests (1458.862 seconds), including
+  historical lifecycle, receipt, review-provenance, migrated-report, and
+  raw-log-expiry cases. The three round-20 findings were fixed; a synthetic
+  NULL mutation test was corrected after round-01 source confirmed new review
+  events already stored envelope attempt IDs. Ruff lint/format, `py_compile`,
+  and diff checks passed. The changes remain in the current candidate and are
+  regression gates for later remediation.
+
+- IP-06E R12 returned FAIL at 12/20 attempts; its assessment was saved before
+  source edits and reproduces four public report gaps in current and R10
+  candidates. The malformed-JSON `run_started` branch is a residual of
+  R11-F03 and also reproduces in R10, with the same StateStore source hash in
+  R09. Public sealing replays accepted run history through the terminal
+  validator, while pre-commit parsing remains structural; public loading
+  requires the terminal event to anchor the exact report digest and to use
+  the same ArtifactStore instance as its StateStore. The
+  lifecycle parser now rejects malformed referenced JSON while preserving
+  no-evidence and readable non-binding generic runs. A 36-test
+  `test_workflow` run passed before a public-load replay experiment was
+  reverted because it required runtime-authority registration after
+  completion. A separate generic-StateStore anchor spoof was closed by the
+  same-store identity check.
+  The first full run found one Runner error-message compatibility
+  assertion, corrected with a distinct replay exception and confirmed by a
+  full rerun. The final six-suite adjacent run passes 350 tests in 950.499
+  seconds, including the new forged-store regression. Ruff lint/format,
+  compileall, diff, unrelated user-file hash, and ignored-review-directory
+  checks pass. Self-review found no outstanding in-scope issue. Historical
+  snapshots establish the findings predate this remediation, but no evidence
+  determines whether they occurred in product use; no PEACH product run is
+  evidenced. The fresh full-step R13 prompt and isolated snapshot contain 84
+  candidate files and 130 review inputs. The final pre-invocation gate passes:
+  candidate and review-input hashes, repository identity, ignored-cache scan,
+  and unrelated-file exclusion all match; Copilot CLI 1.0.124 exposes the
+  required flags, and this version has already used the required model and
+  reasoning setting successfully. See
+  `.reviews/IP-06E/round_13_integrity_pre_invocation_final.json`. Attempt count
+  remains 12/20; round 13 is next under the Owner's existing authorization.
+
+- IP-06E R13 returned FAIL at 13/20 attempts. The complete report is
+  `.reviews/IP-06E/round_13_review.md`; its assessment is saved at
+  `.reviews/IP-06E/round_13_assessment.md` before remediation. R13-F01 is a
+  report-bearing legacy migration path that public loading accepts without
+  accepted-step history; R13-F02 is duplicate-key/nonstandard JSON accepted
+  as readable non-binding run-start evidence. Self-review added R13-SR01: a
+  multi-reference `run_started` containing a valid plan binding can also
+  complete as generic without a report. Local probes reproduce all three.
+  R03-F04 covered reportless legacy completion and remains distinct in its
+  original scope; R13's new probe includes a current report digest and public
+  loading. The migration and permissive parser paths predate this review, but
+  no evidence establishes actual PEACH product-run occurrence. Copilot reports
+  13 focused tests, Ruff, and 350 adjacent tests passing. Candidate and review
+  inputs remained unchanged; only an ignored Ruff cache was added to the
+  isolated snapshot. The report contains progress narration before its
+  structured findings, recorded as a protocol deviation. Attempt 13 is
+  consumed. Initial remediation adds schema-v1 report provenance while
+  preserving completed lifecycle state and exact-history report reads, adds
+  strict JSON parsing, and inspects every start evidence reference. Multi-
+  reference non-binding generic starts remain supported; a binding hidden in
+  multiple references now triggers the report gate. All 10 focused
+  regressions pass, and the six-suite adjacent command passes 355 tests in
+  981.982 seconds. Ruff lint, formatting on the ten modified Python files,
+  compileall, diff, and excluded user-document hash checks pass. Repository-
+  wide formatting reports the same 27 files as the pre-remediation R13
+  snapshot; no unrelated changes were made for those existing differences.
+  Final self-review found no further in-scope defect. Historical snapshots
+  establish these paths predate the fix but do not establish product-run
+  occurrence; V-11 remains pending and no PEACH product run is evidenced.
+  Attempt 13/20 is consumed. The R14 prompt and snapshot contained 84
+  candidates and 143 review inputs, and the pre-invocation integrity gate
+  passed. Copilot then exited 1 during session construction because it could
+  not register new-session ownership in the read-only session store. The
+  report is empty; post-invocation integrity confirms no candidate/input or
+  repository changes and no snapshot cache additions. This exact setup failure
+  occurred in R05; R06 used the managed elevated route. R14 counts as attempt
+  14/20. The fresh full-step R15 prompt and snapshot are prepared with 84
+  candidate files and 153 review inputs. Final candidate/input hashes,
+  repository identity, cache scan, and user-document exclusion passed; see
+  `.reviews/IP-06E/round_15_integrity_pre_invocation_final.json`. Invoke with
+  managed elevated session registration.
+
+- IP-06E round 09 is assessed FAIL at 9/20 attempts. R09-F01 is a residual
+  accepted-lifecycle gap: replay does not structurally bind clear self-review
+  and passing-check evidence. R09-F02 is valid for distinct role-attempt ID
+  reuse; the assessment does not endorse blanket uniqueness that would break
+  same-attempt event chains. R09-F03 is invalid because audit versions define
+  ordering and design §11 does not require monotonic wall-clock timestamps.
+  R09-F04 is valid because public report sealing/loading accepts duplicate or
+  plan-misaligned step rows. R01/R04/pre-R06 source snapshots already contain
+  F01/F02/F04 gaps; no exact prior report finding or product-run occurrence is
+  evidenced. A separate protocol check records the single final verdict
+  because the original integrity script selected a trailing blank line.
+  Focused regressions and all 27 `test_workflow` tests pass. The first
+  340-test adjacent run found three checkpoint-evidence regressions after
+  adding typed records; Runner now retains those record references in drift
+  checkpoints. The corrected six-suite adjacent run passes all 340 tests in
+  1003.367 seconds. Ruff, changed-file format, compileall and diff checks pass.
+  `docs/PROMPT_METHOD_TEMPLATE` remains unchanged. Remediation self-review is
+  complete; prepare R10 at the preserved 9/20 attempt count.
+
+- IP-06E round 07 is assessed FAIL at 7/20 attempts. F01 (handback output
+  lineage) and F02 (stale completion time) are residuals of R04-F01/R06-F01
+  and R04-F04/R06-F04. F03 (handover replay) and F04 (per-step coder
+  lifecycle replay) were present in earlier candidate snapshots but were not
+  previously reported. Historical review and product-qualified records do
+  not establish whether any of these behaviors occurred in actual product
+  use. The remediation now validates accepted coder/test/review and handover
+  histories and rejects plan-bound completion times preceding durable events,
+  while preserving generic raw-log expiry behavior. A fresh adjacent-suite
+  run passed 336 tests in 973.813 seconds; Ruff, changed-file format,
+  compileall and diff checks pass. The stale-report error message is restored
+  to its existing wording. IP-04B's separate product-qualification limits
+  remain open.
+
+- IP-06E round 07 artifacts are preserved in `.reviews/IP-06E/`. The final
+  review report has one standalone `VERDICT: FAIL`; its assessment was saved
+  before source changes. Remediation and self-review are complete. The Owner
+  authorized sending the next IP-06E snapshot and prompt to GitHub Copilot.
+  Round 08's output stopped before findings and a verdict; its assessment and
+  matching post-review integrity evidence are in `.reviews/IP-06E/`. No code
+  finding was returned. Eight of 20 attempts are consumed. The full-step
+  round 09 prompt and isolated snapshot are ready with 84 candidate files and
+  84 review inputs; final pre-invocation integrity is pending.
+
+- IP-06E round 06 returned FAIL at 6/20 attempts. See
+  `.reviews/IP-06E/round_06_assessment.md` for four independently validated
+  findings, probes, historical classifications and review-integrity evidence.
+  The candidate was not changed during review. Attempt/handback lineage is an
+  incomplete round 04 remediation; accepted-history commit timing, disposition
+  coverage and future timestamps were already present in prior snapshots.
+  Synthetic evidence does not establish real product-run occurrence. Remediate
+  all four findings, run focused and adjacent validation, then request a fresh
+  full-step review. IP-04B's separate product qualification limits remain
+  open.
+
+- IP-06E round 04 returned `VERDICT: FAIL`; the assessment
+  `.reviews/IP-06E/round_04_assessment.md` validates three defects: replay of
+  stale final-check evidence, plan completion after live workspace drift, and
+  malformed source spans. The missing/bogus run-start finding is INVALID
+  because it describes the supported unbound raw-log lifecycle. Remediation
+  adds a strict final-check attempt record, Runner authorization with plan,
+  candidate and workspace rechecks at commit, and source-span validation.
+  The adjacent 326-test suite passed in 803.514 seconds; after final binding
+  schema tightening and a transaction-boundary plan-drift regression, all 14
+  workflow tests passed in 158.857 seconds. Ruff,
+  format, compileall and diff checks pass. R01 snapshots already contain the
+  workspace-drift and permissive-span defects; the exact stale-attempt report
+  substitution depends on report fields added in R03. No evidence establishes
+  whether any defect occurred during a real product run. R03-F04 remains out
+  of scope and R03-F05 remains invalid. Attempts used: 4/20; prepare round 05.
+
+- IP-06C passed in round 23/40. Copilot exited 0 with one final `VERDICT:
+  PASS`; its report records 287 adjacent tests passing in 464.902 seconds,
+  nine focused replay/run-binding checks, Ruff lint/format, and
+  `git diff --check HEAD`. The assessment and integrity records are
+  `.reviews/IP-06C/round_23_assessment.md` and
+  `.reviews/IP-06C/round_23_integrity_after.json`. The reviewer found no new
+  issue and verified the run-plan binding and accepted-replay drift fixes.
+  Historical reports contain no concrete same-ready-run second-request
+  finding before round 20, though the defect was latent in earlier candidate
+  snapshots. The synthetic workflow cannot establish whether a real product
+  run encountered it. IP-06D now begins under the authorized target order;
+  carry R15-F03 into its operator-controlled interruption and resume work.
+- IP-06D candidate work carries the ready-resume gap documented in
+  `.reviews/IP-06C/round_15_assessment.md`. `peach/runner.py` now binds
+  authorized recovery to the held checkpoint and request, revalidates plan,
+  workspace and candidate, and restores retained findings/work for supported
+  `ready` and `fix_required` recovery. Other active stages remain fail-closed.
+  During self-review, the switch/replacement history scan's old-profile
+  mismatch was reproduced and fixed before independent review. The nine-test
+  recovery suite and static checks pass; adjacent suites and independent
+  review remain pending. Synthetic evidence does not establish native process
+  quiescence or provider/session qualification.
+- The first adjacent-suite run found regressions in unauthenticated raw-resume
+  handling and ready retries with a retained handback. The runner now re-holds
+  the original checkpoint and resumes validation from a verified handback,
+  with regressions covering both paths. Thirteen focused recovery/interruption
+  tests pass. The required adjacent suite passes 297 tests in 593.255 seconds;
+  Ruff lint/format, compilation and diff checks pass. Round 02 of the
+  independent review found ten valid recovery defects; see
+  `.reviews/IP-06D/round_02_assessment.md`. F01 is the previously identified
+  IP-06C-R15-F03 ready-resume gap. F06 is a distinct recovery-time plan-drift
+  path related to IP-06C-R20-F02. The other eight findings cover ready-stage
+  dispatch, unsupported-stage evidence retention, repair handover, legacy
+  scope recovery, reviewer identity, destination qualification, handback
+  lineage, and active-resume evidence binding. The reviewer reports 297 tests
+  passing, but local probes reproduced the uncovered paths. Attempt 2/40 is
+  consumed; remediation with focused regressions is next. Historical review
+  artifacts do not show the exact ready-restart defect as a finding before
+  IP-06C round 15; synthetic runs cannot establish whether a defect was
+  encountered in real product use. Production authority/profile qualification
+  and native process/session behavior remain unqualified.
+- IP-06D remediation self-review confirmed that F01 is the carried IP-06C
+  round 15 ready-resume issue. F02's ready-retry-to-repair behavior was already
+  present in the round 01 IP-06D snapshot, whose invocation failed before
+  content review; earlier IP-06C reviews do not report that exact symptom, and
+  synthetic records cannot establish real product occurrence. A remediation
+  transition mismatch was found and fixed: ready recovery now records a
+  runner-owned `coder_handback_reused` event, limited to `ready` →
+  `self_review`, instead of misusing the ordinary handback event. All 19
+  focused recovery tests pass, and the required adjacent suite passes 306
+  tests in 610.633 seconds. A first run exposed a stale test-double signature;
+  it was corrected and the complete suite rerun. Ruff lint and changed-file
+  formatting, compilation, and diff checks pass. The broader format list still
+  reports unchanged `peach/sessions.py` and `peach/workspace.py`, also present
+  in the round 02 snapshot. `docs/PROMPT_METHOD_TEMPLATE` remains untouched.
+  Remediation self-review is complete. The tailored round 03 prompt is
+  prepared with all prior IP-06D findings and a direct copy of the round 01
+  candidate Runner source for historical comparison. The attempt count is
+  2/40. The final integrity gate in
+  `.reviews/IP-06D/round_03_integrity_pre_invocation.json` confirms matching
+  hashes for 82 candidate files and 23 review inputs, matching repository
+  identity/status/tracked diff, no copied caches, and continued exclusion of
+  the unchanged `docs/PROMPT_METHOD_TEMPLATE`. The required Copilot CLI
+  configuration was available for the round 03 invocation.
+- IP-06D round 03 returned `VERDICT: FAIL`; assessment classifies R03-F01 as
+  invalid and R03-F02–F05 as four genuine findings. F01 conflates separate
+  coder, self-review, and test attempt identities. The
+  complete report, assessment, and post-review integrity record are in
+  `.reviews/IP-06D/round_03_review.md`,
+  `.reviews/IP-06D/round_03_assessment.md`, and
+  `.reviews/IP-06D/round_03_integrity_after.json`. Local historical probes
+  reproduced three behaviors in the pre-remediation round 02 snapshot, so they
+  were not introduced by that remediation; actual occurrence in product use
+  remains unproven. The fifth finding is a plan-drift race regression from the
+  round 02 remediation: the previous candidate preserved the held checkpoint,
+  while the current path creates an empty generic error checkpoint. The four
+  valid findings were reproduced against the current candidate. Copilot reports 306
+  adjacent tests, 19 recovery tests, and 110 state/raw-log tests passing, along
+  with Ruff lint, candidate formatting, compile, and diff checks. Post-review
+  integrity confirms the candidate and review inputs were unchanged. Attempts
+  used: 3/40; remediation and focused regressions are next.
+- Round 03 remediation has started after saving the assessment. F01 is rejected
+  as a per-stage attempt-identity misunderstanding. Fix F02 repair-context
+  replay validation, F03 qualification for changed-scope replacement, F04
+  active-resume drift checkpoint preservation, and F05 exact held-evidence
+  binding. F04 is the regression; historical probes place F02, F03, and F05 in
+  the earlier round 02 candidate. Add focused tests and rerun the required
+  adjacent checks before preparing round 04.
+- Round 03 remediation is complete. The runner now rebuilds fix instructions
+  from the latest authenticated repair event, rechecks changed-scope Owner
+  replacements, preserves the held checkpoint and resume evidence across a
+  late plan-drift race, and rejects held-event evidence that differs from its
+  checkpoint. The 24-test recovery suite passes in 80.114 seconds and the full
+  repository suite passes 677 tests in 731.896 seconds (two skipped); Ruff,
+  compileall, and diff checks pass. Historical snapshots show F02, F03, and
+  F05 were already in the round 02 candidate, while F04 was introduced by its
+  remediation. No product-qualified history proves actual occurrence in use.
+  The 3/40 attempt count is preserved. The round 04 full-step prompt and
+  isolated snapshot are ready; the final pre-invocation gate verifies 82
+  candidate files and 33 review inputs, with matching source/snapshot hashes,
+  no copied caches, and the unrelated user file excluded.
+- IP-06D round 04 did not reach content review: Copilot exited 1 while trying
+  to register a fresh session in its read-only session store. The report is
+  empty and no code verdict was produced. The assessment and post-review
+  integrity record are saved; they confirm the candidate and review inputs
+  stayed unchanged. This is attempt 4/40. Round 05 will use managed elevated
+  access for session registration. Its new prompt and snapshot include the
+  setup failure and all earlier findings; the 82 candidate files and 40 review
+  inputs match, with caches and the unrelated user file excluded.
+- IP-06D round 05 returned FAIL. Assessment `.reviews/IP-06D/round_05_assessment.md`
+  validates same-scope replacement qualification and plan-drift active-tail
+  binding as latent candidate defects, and rejects the no-handback ready retry
+  finding because the authorized checkpoint is explicitly before first
+  dispatch. Local probes reproduced the two valid findings; historical Runner
+  snapshots show they predate the recent remediation. No product-qualified
+  evidence establishes actual occurrence. Copilot reports 311 adjacent tests
+  and 677 repository tests passing (one skipped); post-review integrity passed.
+  Attempt count is 5/40. Remediate only the two valid findings, then request
+  fresh review round 06; IP-06E was not yet authorized at that checkpoint.
+- Round 05 remediation is complete: all Owner replacements now require current
+  destination qualification, and the active-resume decision/attestation/tail
+  is verified before a late plan-drift checkpoint can retain its evidence.
+  New tests cover missing/rejecting same-scope qualification and an unbound
+  active-resume digest during plan drift. Six focused tests pass; the full
+  suite passes 679 tests with two skips, and Ruff, formatting, compileall and
+  diff checks pass. The supported no-handback retry before first dispatch is
+  unchanged. Prepare round 06 at attempt 5/40 with the R05-F02 counter-evidence.
+  IP-06E was not yet authorized at that checkpoint.
+- Round 06 prompt and isolated snapshot are prepared with rounds 01–05 and the
+  R05-F02 design/test counter-evidence. `.reviews/IP-06D/round_06_integrity_pre_invocation.json`
+  verifies matching hashes for 82 candidate files and 48 review inputs,
+  matching repository identity and tracked diff, no copied caches, and
+  exclusion of the unrelated user document. Invoke the fresh independent
+  review at attempt 5/40 using the required Copilot configuration.
+- IP-06D round 01 prompt and isolated snapshot are prepared at
+  `.reviews/IP-06D/round_01_prompt.md` and
+  `.reviews/IP-06D/snapshot_round_01`. The prompt carries R15-F03 and requests
+  full-step review. The snapshot contains the candidate, workflow/state, and
+  the relevant IP-06C reports, while excluding prior review snapshots and
+  `docs/PROMPT_METHOD_TEMPLATE`. The Owner authorized up to 40 total IP-06D
+  review attempts. Round 01 failed before review because the default Copilot
+  session store is read-only; the empty report and exit status 1 are assessed in
+  `.reviews/IP-06D/round_01_assessment.md`. Pre/post hashes confirm the candidate
+  was unchanged. Round 02 will retry with managed elevated access to the existing
+  signed-in session store; this setup failure is not evidence about code quality.
+  Round 02 used a fresh full-step prompt with round 01 setup-failure history.
+  Its final pre-invocation integrity record confirmed matching candidate and
+  review hashes, user-file exclusion, and no cache artifacts. Copilot completed
+  round 02 with a FAIL; the report, assessment, and post-review integrity are
+  recorded in `.reviews/IP-06D/`. The attempt count is now 2/40.
+- IP-06C round 20 returned FAIL with
+  two verified in-scope findings: a ready run can dispatch implementation
+  under a different confirmed plan, and final accepted replay loses the
+  source-linked evidence for substantive plan drift. The findings and
+  assessment are in `.reviews/IP-06C/round_20_review.md` and
+  `.reviews/IP-06C/round_20_assessment.md`. Round 20's 281-test combined
+  suite and static checks passed, but the reviewer reproduced both defects.
+  Candidate and review-history hashes stayed unchanged; the isolated snapshot
+  gained only four ignored Ruff cache files. The IP-06C step is not qualified.
+- The Owner has authorized up to 40 total IP-06C review attempts, preserving
+  the 20 already used. Historical snapshots show the run-plan binding gap
+  predates the recent fixes, but earlier prompts' general unrelated-plan
+  criterion was not tested against a second request on the same ready run.
+  The synthetic workflow cannot establish whether any real product run
+  encountered it. Round 21 verified the run-plan binding fix, including the
+  concurrent first-start guard, but found a residual branch of R20-F02:
+  substantive plan drift during later accepted-review revalidation still loses
+  its source-linked checkpoint evidence. `.reviews/IP-06C/round_21_review.md`
+  and `.reviews/IP-06C/round_21_assessment.md` record the FAIL and independent
+  reproduction. The late replay branch now preserves the plan-drift preview
+  through accepted-review revalidation, with a post-reconstruction mutation
+  regression. Four focused replay tests and the full 286-test suite pass, as
+  do Ruff and diff checks. Round 22 independently confirmed R20-F01 remains
+  fixed. It assessed the post-validation, read-only replay mutation as
+  optional but found another valid R20-F02 residual: drift during presentation
+  lineage validation is converted to a generic blocker without source-linked
+  checkpoint evidence. The assessment, complete report and post-review
+  integrity are in `.reviews/IP-06C/round_22_assessment.md`,
+  `.reviews/IP-06C/round_22_review.md`, and
+  `.reviews/IP-06C/round_22_integrity_after.json`. Copilot reported 286 tests
+  and six focused checks passing, plus Ruff and diff checks. Its exec exit code
+  was not captured; the report itself is complete and has an explicit FAIL.
+  IP-06C remains unqualified at 22/40 attempts; round 23 follows a call-graph
+  root-cause remediation. IP-06D remains gated on a justified IP-06C PASS; round 15's
+  operator-controlled ready-resume finding remains assigned to IP-06D.
+- The round 22 residual fix now preserves plan-drift exceptions only through
+  accepted replay's presentation-lineage and nested review-history loaders;
+  ordinary callers retain their previous error conversion. A deterministic
+  lineage-mutation checkpoint regression and nine focused replay/plan-binding
+  tests pass. The full required adjacent suite passes 287 tests in 543.772
+  seconds; Ruff lint/format and `git diff --check` pass. The round 23 prompt
+  and isolated `snapshot_round_19` are prepared with the complete direct
+  rounds 01–22 history. Preliminary integrity matched with 42,707 manifest
+  entries; the final state/context/changelog synchronization and integrity
+  gate remain before invocation. IP-06C remains unqualified pending a
+  justified independent PASS.
+- The execution ledger, prior findings, and current verification details are
+  maintained in `.reviews/EXECUTION_STATE.md` and `.reviews/IP-06C/`.
 
 ## Project
 
@@ -41,6 +499,40 @@ Sources: [Requirements](PROJECT_REQUIREMENTS.md),
 [Requirements change log](REQUIREMENTS_CHANGE_LOG.md).
 
 ## Current Stage and Reviews
+
+### Authorized implementation workflow status — 2026-12-10
+
+IP-06C passed in independent review round 23. IP-06D passed in round 06;
+the final Copilot report is `.reviews/IP-06D/round_06_review.md` and the
+assessment is `.reviews/IP-06D/round_06_assessment.md`. The reviewer verified
+the round 05 fixes, found no new in-scope defect, and independently agreed
+that R05-F02 is invalid for the supported pre-dispatch retry. The two valid
+round 05 findings were present in candidate snapshots from rounds 01–03, so
+those findings were not introduced by the latest remediation. Synthetic
+tests and historical snapshots do not establish whether either path occurred
+in real product use.
+
+IP-06D used 6/40 authorized review attempts. Copilot reports 313 adjacent
+tests and 679 repository tests passing (one skipped); local full-suite
+validation passed 679 tests (two skipped). Ruff, changed-file formatting,
+compileall, diff validation, and post-review snapshot integrity passed.
+IP-06D is complete. The Owner authorized IP-06E and confirmed IP-04A–IP-04C
+complete on 2026-12-10, superseding the stale dependency status previously
+recorded here. IP-06E implementation and self-review are complete; its
+independent review is in progress. The Owner authorized sending the candidate
+snapshot and prompt to GitHub Copilot, up to 20 IP-06E review attempts. Round
+07 returned FAIL; its four findings are remediated and the fresh 336-test
+adjacent suite passes. Round 08 ended without a complete report or verdict;
+integrity passed and no code changed. Round 09 is next at 8/20 attempts.
+IP-04B's separate
+product qualification remains open. The closest earlier review item,
+IP-06C-R5-F04, concerned
+read-only replay through `Runner.run_step()` after terminal run end; it was
+classified OUT_OF_SCOPE and is distinct from final-report sealing. No earlier
+IP-06C/IP-06D assessment records the report-seal bypass addressed here. See
+`.reviews/EXECUTION_STATE.md` for detailed checkpoint and validation evidence.
+The full-step round 01 prompt and isolated candidate snapshot remain intact;
+post-rejection integrity checks found no candidate changes.
 
 - Feasibility independent review, Round 2: quality PASS; project
   GO WITH CONDITIONS.
@@ -75,10 +567,15 @@ Sources: [Feasibility review history](FEASIBILITY_INDEPENDENT_REVIEW.md),
 
 ## Next Action and Remaining Gates
 
-The approved implementation plan is under execution. IP-04A is the next
-dependency after IP-03C; it covers launch intent, permits and process ownership
-using controlled fixtures. It awaits explicit authorization. IP-06B is
-downstream of IP-04, IP-05 and IP-06A, so do not skip those dependencies.
+The approved implementation plan is under execution. The Owner confirmed
+IP-04A–IP-04C complete on 2026-12-10; their implementation gates are satisfied
+for this sequence. Product V-06/V-07 qualifications remain separate open
+gates, as documented in `TECHNICAL_VALIDATION_RESULTS.md`. IP-06E passed its
+implementation-step quality gate in R22. No implementation remediation is
+pending for IP-06E. Stop here: do not start IP-07A or integration without
+separate authorization. Preserve the distinction between synthetic validation
+and product-run evidence; V-11 remains pending and no PEACH product run is
+evidenced.
 The supplied 2026-12-06 independent re-review reports no actionable findings
 for IP-03C and preserves the earlier cumulative-calculation-layer PASS.
 

@@ -9,6 +9,7 @@ import sqlite3
 import subprocess
 import tempfile
 import unittest
+from contextlib import closing
 from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,11 +18,23 @@ from unittest.mock import patch
 from peach import candidate as candidate_module
 from peach import decisions as decisions_module
 from peach.artifacts import RunLifecycleConflictError, parse_utc_timestamp
-from peach.candidate import seal_candidate, workspace_identity_digest
+from peach.candidate import (
+    load_candidate_seal,
+    seal_candidate,
+    workspace_identity_digest,
+)
 from peach.checks import (
+    CheckReceipt,
     CheckContractSource,
     CheckDefinition,
     RequiredCheck,
+    _OUTPUT_FORMAT,
+    _RECEIPT_FORMAT,
+    _attempt_marker,
+    _build_check_execution_context_document,
+    _expected_view,
+    _view_digest,
+    _validate_persisted_check_receipt,
     confirm_check_contracts,
 )
 from peach.decisions import (
@@ -92,12 +105,154 @@ def _json_bytes(value: object) -> bytes:
     ).encode("utf-8")
 
 
+def _publish_fixture_check_receipt(
+    artifacts,
+    binding: EvaluationBinding,
+    required: RequiredCheck,
+    attempt_id: str,
+    *,
+    candidate_digest: str | None = None,
+    outcome: str = "passed",
+) -> CumulativeCheckReceipt:
+    """Publish a synthetic receipt that obeys the standard check contract."""
+    receipt_candidate = candidate_digest or binding.candidate_digest
+    seal = load_candidate_seal(artifacts, binding.candidate_digest)
+    files, directories = _expected_view(seal)
+    marker = _attempt_marker(attempt_id)
+    marker_reference = artifacts.publish(marker)
+    stdout = artifacts.publish(b"CHECKS=1 passed\n")
+    stderr = artifacts.publish(b"")
+    native = artifacts.publish(b"fixture-native-check-observation")
+    output_files = []
+    for path in required.check.declared_outputs:
+        output_digest = artifacts.publish(b"")
+        output_files.append(
+            {
+                "path": path,
+                "digest": output_digest,
+                "size": 0,
+                "executable": False,
+            }
+        )
+    output_manifest = artifacts.publish(
+        _json_bytes(
+            {
+                "format": _OUTPUT_FORMAT,
+                "declared_outputs": list(required.check.declared_outputs),
+                "directories": sorted(
+                    {
+                        "/".join(path.split("/")[:index])
+                        for path in required.check.declared_outputs
+                        for index in range(1, len(path.split("/")))
+                    }
+                ),
+                "files": output_files,
+            }
+        )
+    )
+    started_at = _timestamp()
+    resolved_command = ("/fixture/bin/check", *required.check.command[1:])
+    execution_context = _build_check_execution_context_document(
+        required.check,
+        candidate_digest=receipt_candidate,
+        evaluation_id=binding.evaluation_id,
+        attempt_id=attempt_id,
+        resolved_command=resolved_command,
+        environment={},
+        executable_identity={
+            "path": resolved_command[0],
+            "file_metadata": [1, 2, 3, 4, 5, 6, 7, 8, 9],
+            "parent_metadata": [10, 11, 12, 13, 14, 15, 16, 17, 18],
+            "digest": hashlib.sha256(b"fixture executable").hexdigest(),
+        },
+        supervisor_identity="fixture-supervisor",
+        qualification_digest=None,
+        capabilities=(),
+        qualification_verifier_identity=None,
+        platform_name="fixture-platform",
+        python_version="fixture-python",
+    )
+    execution_context_reference = artifacts.publish(_json_bytes(execution_context))
+    environment_identity = hashlib.sha256(
+        _json_bytes(execution_context["identity_document"])
+    ).hexdigest()
+    executed_command_digest = hashlib.sha256(
+        _json_bytes(list(resolved_command))
+    ).hexdigest()
+    receipt = CheckReceipt(
+        digest="0" * 64,
+        attempt_marker_digest=hashlib.sha256(marker).hexdigest(),
+        check_id=required.check.check_id,
+        check_identity=required.check.identity,
+        candidate_digest=receipt_candidate,
+        evaluation_id=binding.evaluation_id,
+        attempt_id=attempt_id,
+        environment_identity=environment_identity,
+        executed_command_digest=executed_command_digest,
+        execution_context_reference=execution_context_reference,
+        environment_keys=(),
+        process_id=1234,
+        candidate_view_digest=_view_digest(files, directories),
+        supervisor_identity="fixture-supervisor",
+        qualification_verifier_identity=None,
+        supervisor_qualification_digest=None,
+        supervisor_capabilities=(),
+        product_qualified=False,
+        outcome=outcome,
+        exit_code=0 if outcome == "passed" else 1,
+        timed_out=False,
+        process_tree_quiescent=True,
+        process_group_id=1234,
+        process_start_identity=None,
+        candidate_input_integrity=True,
+        execution_environment_integrity=True,
+        output_integrity=True,
+        output_manifest_digest=output_manifest,
+        stdout_digest=stdout,
+        stderr_digest=stderr,
+        native_evidence_digest=native,
+        started_at=started_at,
+        ended_at=started_at,
+        error_type=None,
+        reconciliation_path=None,
+    )
+    document = asdict(receipt)
+    del document["digest"]
+    document["attempt_marker_digest"] = marker_reference
+    document["environment_keys"] = list(receipt.environment_keys)
+    document["supervisor_capabilities"] = list(receipt.supervisor_capabilities)
+    document["format"] = _RECEIPT_FORMAT
+    receipt_digest = artifacts.publish(_json_bytes(document))
+    if outcome == "passed" and receipt_candidate == binding.candidate_digest:
+        _validate_persisted_check_receipt(
+            artifacts,
+            receipt_digest,
+            required.check,
+            candidate_digest=binding.candidate_digest,
+            evaluation_id=binding.evaluation_id,
+            attempt_id=attempt_id,
+        )
+    return CumulativeCheckReceipt(
+        check_identity=required.check.identity,
+        receipt_digest=receipt_digest,
+        attempt_id=attempt_id,
+        outcome=outcome,
+    )
+
+
 class _FixtureCumulativeAuthority:
     """Supply synthetic observations only inside patched transaction tests."""
 
-    def __init__(self, artifacts, *, mutation: str | None = None) -> None:
+    def __init__(
+        self,
+        artifacts,
+        *,
+        mutation: str | None = None,
+        receipt_records: dict[str, tuple[CumulativeCheckReceipt, ...]] | None = None,
+    ) -> None:
         self.artifacts = artifacts
         self.mutation = mutation
+        self.receipt_records = receipt_records if receipt_records is not None else {}
         self.identity = "test-double; not a product verifier"
         self.required_identities: tuple[str, ...] = ()
         self.accepted_steps: tuple[str, ...] = ()
@@ -118,38 +273,47 @@ class _FixtureCumulativeAuthority:
         selected = identities
         if self.mutation == "omit_first" and selected:
             selected = selected[1:]
-        attempt_ids = tuple(
-            f"attempt:{binding.evaluation_id}:{index}"
-            for index in range(1, len(selected) + 1)
-        )
-        receipts = tuple(
-            CumulativeCheckReceipt(
-                check_identity=identity,
-                receipt_digest=self.artifacts.publish(
-                    _json_bytes(
-                        {
-                            "format": "test-cumulative-receipt-1",
-                            "candidate_digest": (
-                                "0" * 64
-                                if self.mutation == "receipt_wrong_candidate"
-                                else binding.candidate_digest
-                            ),
-                            "evaluation_id": binding.evaluation_id,
-                            "check_identity": identity,
-                            "attempt_id": attempt_id,
-                            "outcome": (
-                                "failed"
-                                if self.mutation == "failed_receipt"
-                                else "passed"
-                            ),
-                        }
-                    )
-                ),
-                attempt_id=attempt_id,
-                outcome=("failed" if self.mutation == "failed_receipt" else "passed"),
+        supplied_receipts = self.receipt_records.get(binding.evaluation_id)
+        if supplied_receipts is not None and self.mutation is None:
+            selected_receipts = tuple(
+                receipt
+                for receipt in supplied_receipts
+                if receipt.check_identity in selected
             )
-            for identity, attempt_id in zip(selected, attempt_ids, strict=True)
-        )
+            if (
+                tuple(receipt.check_identity for receipt in selected_receipts)
+                != selected
+            ):
+                raise AssertionError(
+                    "Fixture check receipts do not match required checks"
+                )
+            receipts = selected_receipts
+        else:
+            selected_checks = tuple(
+                value for value in required_checks if value.check.identity in selected
+            )
+            attempt_ids_for_receipts = tuple(
+                f"attempt:{binding.evaluation_id}:{index}"
+                for index in range(1, len(selected_checks) + 1)
+            )
+            receipts = tuple(
+                _publish_fixture_check_receipt(
+                    self.artifacts,
+                    binding,
+                    required,
+                    attempt_id,
+                    candidate_digest=(
+                        "0" * 64 if self.mutation == "receipt_wrong_candidate" else None
+                    ),
+                    outcome=(
+                        "failed" if self.mutation == "failed_receipt" else "passed"
+                    ),
+                )
+                for required, attempt_id in zip(
+                    selected_checks, attempt_ids_for_receipts, strict=True
+                )
+            )
+        attempt_ids = tuple(receipt.attempt_id for receipt in receipts)
         candidate_digest = (
             "0" * 64 if self.mutation == "stale_candidate" else binding.candidate_digest
         )
@@ -177,6 +341,7 @@ class _FixtureCumulativeAuthority:
                     {
                         "format": "test-cumulative-qualification-1",
                         "verifier_id": self.identity,
+                        "qualified": True,
                         "evidence_kind": "test-only",
                     }
                 )
@@ -228,6 +393,7 @@ class _FixtureCumulativeAuthority:
             if qualification != {
                 "format": "test-cumulative-qualification-1",
                 "verifier_id": self.identity,
+                "qualified": True,
                 "evidence_kind": "test-only",
             }:
                 return False
@@ -240,6 +406,9 @@ class _FixtureCumulativeAuthority:
                 or used_attempts != [receipt.get("attempt_id") for receipt in receipts]
             ):
                 return False
+            required_by_identity = {
+                required.check.identity: required for required in required_checks
+            }
             for index, (identity, attempt_id, receipt) in enumerate(
                 zip(identities, attempts, receipts, strict=True), start=1
             ):
@@ -252,17 +421,15 @@ class _FixtureCumulativeAuthority:
                     or receipt.get("receipt_digest") not in evidence_references
                 ):
                     return False
-                receipt_document = json.loads(artifacts.read(receipt["receipt_digest"]))
-                if receipt_document != {
-                    "format": "test-cumulative-receipt-1",
-                    "candidate_digest": binding.candidate_digest,
-                    "evaluation_id": binding.evaluation_id,
-                    "check_identity": identity,
-                    "attempt_id": attempt_id,
-                    "outcome": "passed",
-                }:
-                    return False
-        except (KeyError, OSError, TypeError, ValueError):
+                _validate_persisted_check_receipt(
+                    artifacts,
+                    receipt["receipt_digest"],
+                    required_by_identity[identity].check,
+                    candidate_digest=binding.candidate_digest,
+                    evaluation_id=binding.evaluation_id,
+                    attempt_id=attempt_id,
+                )
+        except (KeyError, OSError, TypeError, ValueError, RuntimeError):
             return False
         return True
 
@@ -553,6 +720,7 @@ class StepAcceptanceTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self._test_cumulative_authorities = {}
+        self._fixture_check_receipts: dict[str, tuple[CumulativeCheckReceipt, ...]] = {}
         self._test_runtime_authorities = {}
         self._test_criterion_authority = _FixtureCriterionEvidenceAuthority()
         self._test_criterion_authorities = {
@@ -703,6 +871,20 @@ class StepAcceptanceTests(unittest.TestCase):
             evaluation_id=evaluation_id,
             policy_digest=policy.digest,
         )
+        run_binding_reference = self.artifacts.publish(
+            _json_bytes(
+                {
+                    "format": "peach-run-plan-binding-1",
+                    "run_id": run_id,
+                    "plan_digest": self.confirmed.artifact_digest,
+                    "execution_revision": self.confirmed.execution_revision,
+                    "check_contract_digest": self.contract_digest,
+                    "workspace_identity_digest": workspace_identity_digest(
+                        self.workspace
+                    ),
+                }
+            )
+        )
         self.state.transition(
             run_id,
             expected_version=0,
@@ -710,6 +892,7 @@ class StepAcceptanceTests(unittest.TestCase):
             command_id=f"start-{run_id}",
             actor=RUNNER,
             event_type="run_started",
+            evidence=(run_binding_reference,),
         )
         return binding, policy
 
@@ -724,6 +907,7 @@ class StepAcceptanceTests(unittest.TestCase):
         prior_dispositions: tuple[FindingDisposition, ...] = (),
         attempt: str = "review-1",
         reviewer_session: str = "reviewer-session-1",
+        coder_session: str = "coder-session-1",
         source: str = "runtime",
         profile_id: str = REVIEWER_PROFILE,
         allow_presentation_lineage: bool = False,
@@ -737,7 +921,7 @@ class StepAcceptanceTests(unittest.TestCase):
             candidate_digest=binding.candidate_digest,
             evaluation_id=binding.evaluation_id,
             attempt_id=attempt,
-            coder_session_id="coder-session-1",
+            coder_session_id=coder_session,
             reviewer_session_id=reviewer_session,
         )
         envelope = ReviewEnvelope(
@@ -859,6 +1043,11 @@ class StepAcceptanceTests(unittest.TestCase):
                     review,
                     command_id=f"review-record:{review.digest}",
                 )
+        decision_event_type = {
+            "accept_pass": "step_accepted_pass",
+            "accept_by_owner": "step_accepted_by_owner",
+            "reject": "step_rejected",
+        }[action]
         with (
             patch.object(
                 decisions_module,
@@ -883,7 +1072,11 @@ class StepAcceptanceTests(unittest.TestCase):
                 binding,
                 self._policy(item),
                 expected_version=self.state.get_state("run-1").version,
-                command_id=f"decision:{action}:{binding.evaluation_id}",
+                command_id=(
+                    f"runner:{binding.run_id}:{binding.step_id}:"
+                    f"{decision_event_type}:{action}-"
+                    f"{binding.evaluation_id.replace(':', '-')}"
+                ),
                 action=action,
                 actor=actor,
                 cumulative_authority=evidence,
@@ -939,7 +1132,10 @@ class StepAcceptanceTests(unittest.TestCase):
                 review,
                 runtime_authority=authority,
                 expected_version=self.state.get_state("run-1").version,
-                command_id=command_id,
+                command_id=(
+                    f"runner:{binding.run_id}:{binding.step_id}:review_recorded:"
+                    f"{command_id.replace(':', '-')}"
+                ),
             )
 
     def _fail_review(self, binding: EvaluationBinding):
@@ -978,7 +1174,7 @@ class StepAcceptanceTests(unittest.TestCase):
             "run-1",
             ended_at=datetime.now(UTC),
             expected_version=accepted.event.version,
-            stage="completed",
+            stage="ended",
             command_id="end-accepted-run",
             actor=RUNNER,
         )
@@ -1032,7 +1228,7 @@ class StepAcceptanceTests(unittest.TestCase):
             "run-1",
             ended_at=datetime.now(UTC),
             expected_version=events[-1].version,
-            stage="completed",
+            stage="ended",
             command_id="end-unaccepted-run",
             actor=RUNNER,
         )
@@ -1307,7 +1503,7 @@ class StepAcceptanceTests(unittest.TestCase):
             ),
         ):
             with self.assertRaisesRegex(
-                AcceptanceBlockedError, "authority rejected the retained response"
+                AcceptanceBlockedError, "Authority attestation envelope is invalid"
             ):
                 _accepted_steps(
                     self.artifacts,
@@ -1935,7 +2131,7 @@ class StepAcceptanceTests(unittest.TestCase):
         review = self._review(self.binding)
         version_before = self.state.audit_events("run-1")[-1].version
         database_path = self.root / "control" / "state.sqlite3"
-        with sqlite3.connect(database_path) as database:
+        with closing(sqlite3.connect(database_path)) as database, database:
             database.execute(
                 "UPDATE run_state SET stage = ' REVIEWED ' WHERE run_id = 'run-1'"
             )

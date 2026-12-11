@@ -239,12 +239,12 @@ class StateStoreTests(unittest.TestCase):
     def test_reopen_rejects_unknown_schema_version(self) -> None:
         self._start_run()
         with closing(sqlite3.connect(self.database)) as database, database:
-            database.execute("PRAGMA user_version = 3")
+            database.execute("PRAGMA user_version = 4")
         with self.assertRaisesRegex(RuntimeError, "Unsupported state schema"):
             StateStore(self.directory)
         with closing(sqlite3.connect(self.database)) as database:
             version = database.execute("PRAGMA user_version").fetchone()[0]
-            self.assertEqual(version, 3)
+            self.assertEqual(version, 4)
 
     def test_live_store_rejects_database_symlink_substitution(self) -> None:
         self._start_run()

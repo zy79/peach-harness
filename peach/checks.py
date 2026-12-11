@@ -37,6 +37,7 @@ from typing import Literal, Mapping, Protocol
 
 from .artifacts import ArtifactStore, ArtifactIntegrityError
 from .candidate import (
+    CandidateError,
     CandidateSeal,
     load_candidate_seal,
     materialize_candidate,
@@ -54,7 +55,10 @@ from .workspace import ManagedWorkspace
 
 
 CheckOutcome = Literal["passed", "failed", "skipped", "no_op", "uncertain"]
-_RECEIPT_FORMAT = "peach-check-receipt-2"
+# V3 adds a retained command/environment context; v2 lacks enough data for
+# offline replay to verify those receipt bindings, so it fails closed.
+_RECEIPT_FORMAT = "peach-check-receipt-3"
+_EXECUTION_CONTEXT_FORMAT = "peach-check-execution-context-2"
 _ATTEMPT_FORMAT = "peach-check-attempt-1"
 _QUALIFICATION_FORMAT = "peach-supervisor-qualification-1"
 _OUTPUT_FORMAT = "peach-check-outputs-1"
@@ -862,6 +866,7 @@ class CheckReceipt:
     attempt_id: str
     environment_identity: str
     executed_command_digest: str
+    execution_context_reference: str
     environment_keys: tuple[str, ...]
     process_id: int | None
     candidate_view_digest: str | None
@@ -1056,6 +1061,7 @@ def _validate_receipt_summary(receipt: CheckReceipt) -> None:
         "candidate_digest",
         "environment_identity",
         "executed_command_digest",
+        "execution_context_reference",
         "candidate_view_digest",
         "output_manifest_digest",
         "stdout_digest",
@@ -1159,6 +1165,364 @@ def _validate_receipt_summary(receipt: CheckReceipt) -> None:
         raise CheckReceiptVerificationError(
             "Passing receipt has inconsistent status fields"
         )
+
+
+def _validate_persisted_check_receipt(
+    store: ArtifactStore,
+    digest: str,
+    check: CheckDefinition,
+    *,
+    candidate_digest: str,
+    evaluation_id: str,
+    attempt_id: str,
+) -> CheckReceipt:
+    """Revalidate a retained passing receipt without a live workspace.
+
+    Public workflow-report replay cannot repeat process qualification or
+    inspect a disposable candidate view that no longer exists. It can still
+    enforce the existing receipt contract against the confirmed check,
+    candidate seal, evaluation, attempt marker, captured output and declared
+    output manifest. This validates retained structure and bindings; it does
+    not independently prove which external process produced those bytes.
+
+    Raises:
+        CheckReceiptVerificationError: If the receipt is missing, malformed,
+            stale, or does not establish a passing result for ``check``.
+    """
+    if (
+        not isinstance(digest, str)
+        or not _DIGEST_RE.fullmatch(digest)
+        or not isinstance(check, CheckDefinition)
+        or any(
+            not isinstance(value, str) or not value.strip()
+            for value in (candidate_digest, evaluation_id, attempt_id)
+        )
+        or not _DIGEST_RE.fullmatch(candidate_digest)
+    ):
+        raise CheckReceiptVerificationError("Invalid persisted receipt binding")
+    receipt = _read_persisted_check_receipt(store, digest)
+    if (
+        receipt.check_id != check.check_id
+        or receipt.check_identity != check.identity
+        or receipt.candidate_digest != candidate_digest
+        or receipt.evaluation_id != evaluation_id
+        or receipt.attempt_id != attempt_id
+        or receipt.outcome != "passed"
+    ):
+        raise CheckReceiptVerificationError(
+            "Persisted check receipt differs from its confirmed binding"
+        )
+    try:
+        _validate_persisted_check_execution_context(store, receipt, check)
+        seal = load_candidate_seal(store, candidate_digest)
+        files, directories = _expected_view(seal)
+        if receipt.candidate_view_digest != _view_digest(files, directories):
+            raise CheckReceiptVerificationError(
+                "Persisted receipt candidate view differs from the sealed candidate"
+            )
+        marker = _attempt_marker(attempt_id)
+        if (
+            receipt.attempt_marker_digest != _digest(marker)
+            or store.read(receipt.attempt_marker_digest) != marker
+        ):
+            raise CheckReceiptVerificationError(
+                "Persisted receipt attempt marker is invalid"
+            )
+        stdout = store.read(receipt.stdout_digest)
+        stderr = store.read(receipt.stderr_digest)
+        native = store.read(receipt.native_evidence_digest)
+        manifest_bytes = store.read(receipt.output_manifest_digest)
+        manifest = _strict_json_loads(manifest_bytes)
+        expected_directories = sorted(
+            {
+                "/".join(path.split("/")[:index])
+                for path in check.declared_outputs
+                for index in range(1, len(path.split("/")))
+            }
+        )
+        if (
+            not isinstance(manifest, dict)
+            or set(manifest) != {"format", "declared_outputs", "directories", "files"}
+            or manifest.get("format") != _OUTPUT_FORMAT
+            or manifest.get("declared_outputs") != list(check.declared_outputs)
+            or manifest.get("directories") != expected_directories
+            or not isinstance(manifest.get("files"), list)
+            or [
+                entry.get("path") if isinstance(entry, dict) else None
+                for entry in manifest["files"]
+            ]
+            != list(check.declared_outputs)
+            or _json_bytes(manifest) != manifest_bytes
+        ):
+            raise CheckReceiptVerificationError(
+                "Persisted check output manifest is invalid"
+            )
+        for entry in manifest["files"]:
+            if (
+                not isinstance(entry, dict)
+                or set(entry) != {"path", "digest", "size", "executable"}
+                or not isinstance(entry.get("digest"), str)
+                or not _DIGEST_RE.fullmatch(entry["digest"])
+            ):
+                raise CheckReceiptVerificationError(
+                    "Persisted check output entry is malformed"
+                )
+            output = store.read(entry["digest"])
+            if (
+                type(entry.get("size")) is not int
+                or entry["size"] != len(output)
+                or type(entry.get("executable")) is not bool
+            ):
+                raise CheckReceiptVerificationError(
+                    "Persisted check output size or mode is invalid"
+                )
+        observation = ObservedExecution(
+            command=check.command,
+            stdout=stdout,
+            stderr=stderr,
+            return_code=receipt.exit_code,
+            started_at=receipt.started_at,
+            ended_at=receipt.ended_at,
+            timed_out=receipt.timed_out,
+            process_tree_quiescent=receipt.process_tree_quiescent,
+            process_id=receipt.process_id,
+            process_group_id=receipt.process_group_id,
+            process_start_identity=receipt.process_start_identity,
+            native_evidence=native,
+        )
+        if (
+            _classify(
+                check,
+                observation,
+                candidate_integrity=receipt.candidate_input_integrity,
+                environment_integrity=receipt.execution_environment_integrity,
+                output_integrity=receipt.output_integrity,
+                product_qualified=receipt.product_qualified,
+                dispatch_error=receipt.error_type,
+            )
+            != "passed"
+            or receipt.reconciliation_path is not None
+        ):
+            raise CheckReceiptVerificationError(
+                "Persisted check receipt does not establish a passing result"
+            )
+    except CheckReceiptVerificationError:
+        raise
+    except (
+        OSError,
+        RuntimeError,
+        UnicodeError,
+        TypeError,
+        ValueError,
+        KeyError,
+        RecursionError,
+        CandidateError,
+    ) as error:
+        raise CheckReceiptVerificationError(
+            "Persisted check receipt evidence is unavailable or invalid"
+        ) from error
+    return receipt
+
+
+def _read_persisted_check_receipt(
+    store: ArtifactStore,
+    digest: str,
+) -> CheckReceipt:
+    """Read one canonical receipt and validate its summary without a workspace."""
+    if not isinstance(digest, str) or not _DIGEST_RE.fullmatch(digest):
+        raise CheckReceiptVerificationError("Invalid persisted receipt reference")
+    try:
+        encoded = store.read(digest)
+        document = _strict_json_loads(encoded)
+    except (OSError, RuntimeError, TypeError, ValueError, RecursionError) as error:
+        raise CheckReceiptVerificationError(
+            "Persisted check receipt is unavailable"
+        ) from error
+    expected_fields = {
+        *(set(CheckReceipt.__dataclass_fields__) - {"digest"}),
+        "format",
+    }
+    if (
+        not isinstance(document, dict)
+        or set(document) != expected_fields
+        or document.get("format") != _RECEIPT_FORMAT
+        or _json_bytes(document) != encoded
+        or _digest(encoded) != digest
+    ):
+        raise CheckReceiptVerificationError(
+            "Persisted check receipt has an invalid format"
+        )
+    values = {key: value for key, value in document.items() if key != "format"}
+    values["digest"] = digest
+    for name in ("environment_keys", "supervisor_capabilities"):
+        value = values.get(name)
+        if isinstance(value, list):
+            values[name] = tuple(value)
+    try:
+        receipt = CheckReceipt(**values)
+        _validate_receipt_summary(receipt)
+    except (CheckReceiptVerificationError, TypeError, ValueError) as error:
+        raise CheckReceiptVerificationError(
+            "Persisted check receipt summary is malformed"
+        ) from error
+    return receipt
+
+
+def _validate_persisted_check_execution_context(
+    store: ArtifactStore,
+    receipt: CheckReceipt,
+    check: CheckDefinition,
+) -> None:
+    """Bind receipt command and environment summaries to retained context."""
+    try:
+        encoded = store.read(receipt.execution_context_reference)
+        context = _strict_json_loads(encoded)
+    except (OSError, RuntimeError, TypeError, ValueError, RecursionError) as error:
+        raise CheckReceiptVerificationError(
+            "Persisted check execution context is unavailable"
+        ) from error
+    expected_fields = {
+        "format",
+        "check_identity",
+        "candidate_digest",
+        "evaluation_id",
+        "attempt_id",
+        "resolved_command_digest",
+        "identity_document",
+    }
+    if (
+        not isinstance(context, dict)
+        or set(context) != expected_fields
+        or context.get("format") != _EXECUTION_CONTEXT_FORMAT
+        or _json_bytes(context) != encoded
+        or _digest(encoded) != receipt.execution_context_reference
+    ):
+        raise CheckReceiptVerificationError(
+            "Persisted check execution context has an invalid format"
+        )
+    identity = context.get("identity_document")
+    resolved_command_digest = context.get("resolved_command_digest")
+    identity_fields = {
+        "environment_digest",
+        "environment_keys",
+        "executable",
+        "platform",
+        "python",
+        "supervisor",
+        "qualification_digest",
+        "capabilities",
+        "qualification_verifier",
+    }
+    if (
+        context.get("check_identity") != receipt.check_identity
+        or context.get("candidate_digest") != receipt.candidate_digest
+        or context.get("evaluation_id") != receipt.evaluation_id
+        or context.get("attempt_id") != receipt.attempt_id
+        or not isinstance(resolved_command_digest, str)
+        or not _DIGEST_RE.fullmatch(resolved_command_digest)
+        or resolved_command_digest != receipt.executed_command_digest
+        or not isinstance(identity, dict)
+        or set(identity) != identity_fields
+        or not isinstance(identity.get("environment_digest"), str)
+        or not _DIGEST_RE.fullmatch(identity["environment_digest"])
+        or not isinstance(identity.get("environment_keys"), list)
+        or any(not isinstance(key, str) for key in identity["environment_keys"])
+        or identity.get("environment_keys") != sorted(set(identity["environment_keys"]))
+        or not {key for key, _value in check.environment}.issubset(
+            identity["environment_keys"]
+        )
+        or identity.get("environment_keys") != list(receipt.environment_keys)
+        or _digest(_json_bytes(identity)) != receipt.environment_identity
+    ):
+        raise CheckReceiptVerificationError(
+            "Persisted check execution context differs from its receipt"
+        )
+
+    executable = identity.get("executable")
+    if (
+        not isinstance(executable, dict)
+        or set(executable) != {"path", "file_metadata", "parent_metadata", "digest"}
+        or not isinstance(executable.get("path"), str)
+        or not Path(executable["path"]).is_absolute()
+        or not isinstance(executable.get("file_metadata"), list)
+        or len(executable["file_metadata"]) != 9
+        or any(type(value) is not int for value in executable["file_metadata"])
+        or not isinstance(executable.get("parent_metadata"), list)
+        or len(executable["parent_metadata"]) != 9
+        or any(type(value) is not int for value in executable["parent_metadata"])
+        or not isinstance(executable.get("digest"), str)
+        or not _DIGEST_RE.fullmatch(executable["digest"])
+        or not isinstance(identity.get("platform"), str)
+        or not identity["platform"]
+        or not isinstance(identity.get("python"), str)
+        or not identity["python"]
+        or not isinstance(identity.get("supervisor"), str)
+        or identity["supervisor"] != receipt.supervisor_identity
+        or identity.get("qualification_digest")
+        != receipt.supervisor_qualification_digest
+        or identity.get("qualification_verifier")
+        != receipt.qualification_verifier_identity
+        or identity.get("capabilities") != list(receipt.supervisor_capabilities)
+        or _digest(_json_bytes([executable["path"], *check.command[1:]]))
+        != receipt.executed_command_digest
+    ):
+        raise CheckReceiptVerificationError(
+            "Persisted check execution context is inconsistent"
+        )
+
+
+def _validate_persisted_check_attempt_receipt(
+    store: ArtifactStore,
+    digest: str,
+    check: CheckDefinition,
+    *,
+    candidate_digest: str,
+    evaluation_id: str,
+) -> CheckReceipt:
+    """Validate a retained per-command attempt without requiring a pass."""
+    try:
+        receipt = _read_persisted_check_receipt(store, digest)
+        if (
+            receipt.check_id != check.check_id
+            or receipt.check_identity != check.identity
+            or receipt.candidate_digest != candidate_digest
+            or receipt.evaluation_id != evaluation_id
+        ):
+            raise CheckReceiptVerificationError(
+                "Persisted check attempt differs from its confirmed binding"
+            )
+        _validate_persisted_check_execution_context(store, receipt, check)
+        marker = _attempt_marker(receipt.attempt_id)
+        if (
+            receipt.attempt_marker_digest != _digest(marker)
+            or store.read(receipt.attempt_marker_digest) != marker
+        ):
+            raise CheckReceiptVerificationError(
+                "Persisted check attempt marker is invalid"
+            )
+        for reference in (
+            receipt.execution_context_reference,
+            receipt.attempt_marker_digest,
+            receipt.stdout_digest,
+            receipt.stderr_digest,
+            receipt.native_evidence_digest,
+            receipt.output_manifest_digest,
+        ):
+            store.verify(reference)
+    except CheckReceiptVerificationError:
+        raise
+    except (
+        KeyError,
+        OSError,
+        RuntimeError,
+        TypeError,
+        ValueError,
+        RecursionError,
+    ) as error:
+        raise CheckReceiptVerificationError(
+            "Persisted check attempt evidence is unavailable or invalid"
+        ) from error
+    return receipt
 
 
 def _digest(data: bytes) -> str:
@@ -1661,18 +2025,96 @@ def _environment_identity(
     qualification_verifier_identity: str | None,
 ) -> str:
     """Bind declared variables, executable bytes, host ABI and supervisor."""
-    document = {
+    document = _environment_identity_document(
+        environment,
+        executable_identity,
+        supervisor_identity,
+        qualification_digest,
+        capabilities,
+        qualification_verifier_identity,
+        platform_name=platform.platform(),
+        python_version=platform.python_version(),
+    )
+    return _digest(_json_bytes(document))
+
+
+def _environment_identity_document(
+    environment: Mapping[str, str],
+    executable_identity: dict[str, object],
+    supervisor_identity: str,
+    qualification_digest: str | None,
+    capabilities: tuple[str, ...],
+    qualification_verifier_identity: str | None,
+    *,
+    platform_name: str,
+    python_version: str,
+) -> dict[str, object]:
+    """Return the canonical inputs used to identify one check environment."""
+    return {
         "environment_digest": _digest(_json_bytes(dict(sorted(environment.items())))),
         "environment_keys": sorted(environment),
         "executable": executable_identity,
-        "platform": platform.platform(),
-        "python": platform.python_version(),
+        "platform": platform_name,
+        "python": python_version,
         "supervisor": supervisor_identity,
         "qualification_digest": qualification_digest,
         "capabilities": list(capabilities),
         "qualification_verifier": qualification_verifier_identity,
     }
-    return _digest(_json_bytes(document))
+
+
+def _build_check_execution_context_document(
+    check: CheckDefinition,
+    *,
+    candidate_digest: str,
+    evaluation_id: str,
+    attempt_id: str,
+    resolved_command: tuple[str, ...],
+    environment: Mapping[str, str],
+    executable_identity: dict[str, object],
+    supervisor_identity: str,
+    qualification_digest: str | None,
+    capabilities: tuple[str, ...],
+    qualification_verifier_identity: str | None,
+    platform_name: str,
+    python_version: str,
+) -> dict[str, object]:
+    """Build the durable, offline-checkable context for one receipt.
+
+    The record preserves digests and environment key names observed at
+    dispatch time. Raw environment values and command arguments are omitted so
+    durable evidence does not become an environment dump or expose command
+    arguments. Historical report loading validates against this retained
+    context instead of consulting the current host or executable search path.
+    """
+    environment_document = dict(sorted(environment.items()))
+    identity_document = _environment_identity_document(
+        environment_document,
+        executable_identity,
+        supervisor_identity,
+        qualification_digest,
+        capabilities,
+        qualification_verifier_identity,
+        platform_name=platform_name,
+        python_version=python_version,
+    )
+    if (
+        not resolved_command
+        or resolved_command[1:] != check.command[1:]
+        or executable_identity.get("path") != resolved_command[0]
+    ):
+        raise CheckReceiptVerificationError(
+            "Resolved check command differs from the confirmed command"
+        )
+    return {
+        "format": _EXECUTION_CONTEXT_FORMAT,
+        "check_identity": check.identity,
+        "candidate_digest": candidate_digest,
+        "evaluation_id": evaluation_id,
+        "attempt_id": attempt_id,
+        "resolved_command_digest": _digest(_json_bytes(list(resolved_command))),
+        "identity_document": identity_document,
+    }
 
 
 def _expected_view(
@@ -2210,13 +2652,23 @@ def execute_check(
         )
         if not _verify_executable_identity(executable_identity):
             raise CheckPolicyError("Check executable changed after fingerprinting")
-        environment_identity = _environment_identity(
-            environment,
-            executable_identity,
-            supervisor_identity,
-            qualification_digest,
-            capabilities,
-            qualification_verifier_identity,
+        context_document = _build_check_execution_context_document(
+            check,
+            candidate_digest=candidate_digest,
+            evaluation_id=evaluation_id,
+            attempt_id=attempt_id,
+            resolved_command=resolved_command,
+            environment=environment,
+            executable_identity=executable_identity,
+            supervisor_identity=supervisor_identity,
+            qualification_digest=qualification_digest,
+            capabilities=capabilities,
+            qualification_verifier_identity=qualification_verifier_identity,
+            platform_name=platform.platform(),
+            python_version=platform.python_version(),
+        )
+        environment_identity = _digest(
+            _json_bytes(context_document["identity_document"])
         )
         try:
             marker_digest = _reserve_attempt(store, attempt_id)
@@ -2225,6 +2677,13 @@ def execute_check(
             # advisory precheck. Discard only this still-unlaunched directory.
             shutil.rmtree(attempt_root)
             raise
+        try:
+            execution_context_reference = store.publish(_json_bytes(context_document))
+        except (OSError, PermissionError, ArtifactIntegrityError) as error:
+            raise CheckReceiptPublicationError(
+                "The check attempt was reserved but its execution context could "
+                "not be retained; reconcile it before dispatching another attempt"
+            ) from error
         request = CheckExecutionRequest(
             attempt_id=attempt_id,
             check_id=check.check_id,
@@ -2401,6 +2860,7 @@ def execute_check(
             "attempt_id": attempt_id,
             "environment_identity": environment_identity,
             "executed_command_digest": _digest(_json_bytes(list(resolved_command))),
+            "execution_context_reference": execution_context_reference,
             "process_id": process_id,
             "process_group_id": process_group_id,
             "process_start_identity": process_start_identity,
@@ -2457,6 +2917,7 @@ def execute_check(
             attempt_id=attempt_id,
             environment_identity=environment_identity,
             executed_command_digest=_digest(_json_bytes(list(resolved_command))),
+            execution_context_reference=execution_context_reference,
             environment_keys=tuple(sorted(environment)),
             process_id=process_id,
             process_group_id=process_group_id,

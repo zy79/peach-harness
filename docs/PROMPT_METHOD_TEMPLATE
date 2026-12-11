@@ -1,0 +1,605 @@
+# Implementation and Independent Review Workflow
+
+## 0. Execution Parameters
+
+PLAN_FILE: docs/IMPLEMENTATION_PLAN_20261203.md
+
+TARGET_STEPS: IP-06C, IP-06D, IP-06E
+
+MAX_REVIEW_ROUNDS: 20
+
+Execute TARGET_STEPS defined in PLAN_FILE sequentially
+and autonomously, following the mandatory implementation,
+self-review, independent review, assessment, and remediation
+workflow defined below.
+
+Resolve PLAN_FILE relative to the repository root unless
+an absolute path is provided.
+
+Treat PLAN_FILE as the authoritative implementation plan
+for execution scope, step definitions, dependencies,
+deliverables, acceptance criteria, and step-specific
+review instructions.
+
+## 1. Execution Scope
+
+- Locate and read PLAN_FILE before making any implementation
+  changes.
+- Verify that PLAN_FILE exists and is readable.
+- Verify that every step specified in TARGET_STEPS exists
+  in PLAN_FILE.
+- Execute only the steps specified in TARGET_STEPS,
+  in the listed order.
+- Treat each target step as an independent quality gate.
+- Do not implement any steps outside TARGET_STEPS.
+- Read all relevant requirements, design documents,
+  supporting documents, and project instructions referenced
+  by PLAN_FILE.
+- Identify relevant dependencies and verify that
+  prerequisites are satisfied before implementation.
+- Inspect the existing implementation and progress
+  tracking before making changes.
+- Do not silently expand the implementation scope.
+- Preserve unrelated existing working tree changes.
+- If PLAN_FILE cannot be located, a target step is undefined,
+  or mandatory prerequisites are not satisfied, stop and
+  report the blocker.
+- Do not substitute another implementation plan without
+  explicit authorization.
+
+## 2. Implementation and Self-Review
+
+For each target step:
+
+1. Read and understand the step's requirements, design, acceptance criteria, and expected deliverables.
+2. Implement the current step according to the approved requirements, design, and implementation plan.
+3. Perform a thorough self-review of the implementation.
+4. Run relevant tests, linting, and validation checks.
+5. Fix all genuine defects identified during self-review, regardless of severity.
+6. Repeat self-review and testing until no known in-scope defects remain.
+7. Proceed to independent review.
+
+Do not rely solely on passing tests as evidence of implementation correctness.
+
+## 3. Independent Reviewer Configuration
+
+Use GitHub Copilot CLI with the following mandatory configuration for every independent review:
+
+- Model: mai-code-2-flash
+- Reasoning effort: max
+- Permission mode: allow-all
+- Execution mode: non-interactive
+- Fresh Copilot session for every review round.
+
+Command:
+
+```bash
+copilot --allow-all \
+  --model mai-code-2-flash \
+  --reasoning-effort max \
+  -p "..."
+```
+
+Verify CLI arguments and model availability against the locally installed Copilot CLI before the first invocation.
+
+Do not substitute another model or reasoning effort.
+
+If the required configuration is unavailable, stop and report the blocker.
+
+## 4. Dynamic Review Prompt Generation
+
+Generate a tailored review prompt for each target step and each review round.
+
+Derive review criteria from:
+
+- Approved requirements and acceptance criteria.
+- System design decisions and constraints.
+- Current step's objectives and deliverables.
+- Relevant implementation files and interfaces.
+- Dependencies and integration contracts.
+- Required tests and validation criteria.
+- Edge cases and failure scenarios.
+- Security, data integrity, and regression risks.
+
+If the implementation plan already contains a dedicated review prompt for the current step, use it as the primary review instructions, preserving its substantive requirements, and supplement it with the mandatory review protocol defined here.
+
+Do not reuse a generic review prompt across different steps.
+
+Require Copilot to independently inspect the original requirements, design documents, implementation plan, actual implementation, and tests.
+
+Do not rely solely on the implementation agent's description of the implementation.
+
+Do not include self-review conclusions that could unnecessarily bias the independent reviewer.
+
+For subsequent review rounds:
+
+- Reference previous independent review reports and assessments.
+- Include previous findings and their current resolution status.
+- Provide relevant remediation details and supporting evidence.
+- Include disputed findings and supporting counter-evidence.
+- Require independent verification that previous genuine defects have been resolved.
+- Require concrete new evidence when reopening previously resolved or rejected findings.
+- Re-evaluate the entire current step, not just previously identified issues.
+- Check for regressions introduced by remediation.
+
+Every independent review prompt must explicitly include:
+
+- The exact path to PLAN_FILE.
+- The current target step ID.
+- The current review round number.
+- The relevant section or heading within PLAN_FILE.
+- Paths to relevant requirements and design documents.
+- Paths to previous review reports and assessments,
+  where applicable.
+
+Require Copilot to directly read PLAN_FILE and locate
+the current target step's original definition,
+acceptance criteria, and step-specific review instructions.
+
+Do not rely solely on Codex's interpretation or summary
+of PLAN_FILE.
+
+If PLAN_FILE contains a dedicated review prompt for the
+current target step, preserve its substantive instructions
+and supplement them with the mandatory independent
+review protocol.
+
+## 5. Independent Review Rules
+
+Instruct Copilot to:
+
+- Act as an independent reviewer.
+- Inspect actual code and supporting evidence rather than relying on implementation summaries.
+- Independently inspect the authoritative requirements, design, and implementation plan.
+- Independently run relevant tests and validation commands where necessary.
+- Check functional correctness, requirements compliance, design compliance, security, data integrity, edge cases, failure handling, regression risks, and test coverage.
+- Report all genuine defects, regardless of severity.
+- Distinguish genuine defects from optional enhancements, subjective preferences, and speculative concerns.
+- Do not invent issues merely to justify a review.
+- Do not treat alternative implementation approaches as defects unless the existing implementation violates approved requirements or introduces demonstrable problems.
+- Provide a finding ID, evidence, file references, issue description, impact, and recommended remediation for each finding.
+- Reference previous finding IDs when reporting recurring issues.
+- Explain why a previously resolved or rejected finding is being reopened.
+- Review only; do not modify project source files, tests, requirements, design documents, or implementation plans.
+- Avoid destructive commands and unrelated changes.
+- Include the current step ID and review round number in the report.
+
+Require the review report to contain:
+
+1. Step ID.
+2. Review round.
+3. Review scope.
+4. Findings.
+5. Previous findings verification.
+6. Verification performed.
+7. Verification limitations.
+8. Optional recommendations.
+9. Final verdict.
+
+Require exactly one explicit final verdict on a separate line at the end of the report:
+
+```text
+VERDICT: PASS
+```
+
+or:
+
+```text
+VERDICT: FAIL
+```
+
+or:
+
+```text
+VERDICT: BLOCKED
+```
+
+PASS is permitted only when:
+
+- All genuine in-scope defects have been resolved.
+- All mandatory acceptance criteria are satisfied.
+- Sufficient verification evidence is available.
+
+FAIL must be returned when any genuine in-scope defect remains, regardless of severity.
+
+BLOCKED must be returned when mandatory acceptance criteria cannot be independently verified or required information is unavailable.
+
+Optional enhancements and subjective preferences must not prevent PASS.
+
+## 6. Review Artifact Management
+
+Use the project-root directory `.reviews/` for all independent review artifacts.
+
+Ensure `.reviews/` is excluded from Git tracking by adding `/.reviews/` to `.gitignore` if necessary.
+
+Verify that the review artifacts are actually ignored by Git.
+
+Use the following directory and naming convention:
+
+```text
+.reviews/<step-id>/round_<NN>_prompt.md
+.reviews/<step-id>/round_<NN>_review.md
+.reviews/<step-id>/round_<NN>_assessment.md
+.reviews/<step-id>/round_<NN>_stderr.log
+```
+
+Derive the step ID dynamically from the current target step.
+
+For every review invocation:
+
+1. Create the appropriate review directory.
+2. Determine the next available review round number.
+3. Save the complete review prompt.
+4. Pass the saved prompt to Copilot CLI using `-p`.
+5. Redirect stdout to the review report.
+6. Redirect stderr to the corresponding error log.
+7. Wait for the Copilot process to finish.
+8. Verify the command exit status.
+9. Read the complete review report without truncation.
+10. Validate the step ID, round number, and explicit final verdict.
+11. Assess the review findings according to Section 7.
+12. Save the assessment before making any remediation changes.
+
+Use a command equivalent to:
+
+```bash
+copilot --allow-all \
+  --model mai-code-2-flash \
+  --reasoning-effort max \
+  -p "$(cat "$PROMPT_FILE")" \
+  > "$REPORT_FILE" \
+  2> "$ERROR_FILE"
+```
+
+Preserve all previous prompts, reports, assessments, and logs.
+
+Never overwrite existing review artifacts.
+
+Never edit, fabricate, or selectively remove content from Copilot's review reports.
+
+Continue from the next available round number if previous review artifacts already exist.
+
+When resuming an interrupted execution, recover the previous review history, unresolved findings, and review attempt counts.
+
+Do not reset review counters when resuming the same execution.
+
+Do not commit review artifacts to Git.
+
+## 7. Review Findings Validation and Loop Prevention
+
+Treat independent review findings as hypotheses requiring verification, not automatically accepted instructions.
+
+After receiving every independent review report, regardless of its verdict, perform a critical assessment before modifying any implementation.
+
+### 7.1 Finding Validation
+
+For every finding:
+
+- Verify that the reported issue actually exists in the current implementation.
+- Verify that the issue description, assumptions, file references, and supporting evidence are accurate.
+- Check whether the reviewer correctly understands the requirements, system design, acceptance criteria, and intended behaviour.
+- Inspect the relevant implementation and execution paths.
+- Independently reproduce the issue where practical.
+- Verify whether the reported problem is supported by actual evidence.
+- Evaluate whether the recommended remediation is appropriate and technically sound.
+- Determine whether the finding is within the current implementation scope.
+- Distinguish genuine defects from reviewer misunderstandings, false positives, speculative concerns, subjective preferences, and optional enhancements.
+
+Do not spend time reassessing finding severity.
+
+All verified in-scope defects must be fixed, regardless of their reported severity or whether the reviewer considers them blocking or non-blocking.
+
+Do not modify code solely because the independent reviewer reports an issue.
+
+### 7.2 Historical Finding Comparison
+
+Compare every finding against all previous review reports and assessments for the current step.
+
+Where relevant, also inspect findings from previously completed dependent steps.
+
+Compare findings by their underlying issue and root cause, not merely by finding ID, wording, file name, or line number.
+
+Determine whether the finding is:
+
+- A genuinely new defect.
+- A previously identified but unresolved defect.
+- A previously resolved defect that has genuinely regressed.
+- A duplicate or rephrased version of a previous finding.
+- A previously rejected finding without new supporting evidence.
+- A contradiction of a previous review recommendation.
+- An issue introduced by an earlier remediation.
+
+If a previously resolved or rejected finding reappears, require concrete new evidence before accepting it as a genuine defect requiring further remediation.
+
+Do not assume that a finding is invalid merely because it appeared in an earlier round. Verify whether the underlying issue still exists.
+
+### 7.3 Finding Classification
+
+Classify every finding as one of:
+
+- VALID: A verified in-scope defect requiring remediation.
+- INVALID: An incorrect or unsupported finding.
+- DUPLICATE: Already covered by another finding.
+- RESOLVED: Previously addressed and verified as no longer applicable.
+- REGRESSION: A previously resolved defect that has demonstrably returned.
+- OUT_OF_SCOPE: Outside the approved implementation scope.
+- OPTIONAL_ENHANCEMENT: An improvement rather than a defect.
+- NEEDS_CLARIFICATION: Insufficient evidence or conflicting requirements prevent a reliable conclusion.
+
+Document the classification, rationale, supporting evidence, historical references, and proposed action.
+
+All VALID and REGRESSION findings must be remediated.
+
+Duplicate findings must be linked to their underlying defect, which must still be remediated if unresolved.
+
+No verified in-scope defect may be deferred or ignored based on severity.
+
+Do not classify a genuine defect as an optional enhancement merely to avoid remediation.
+
+Record genuine out-of-scope defects separately without silently expanding the implementation scope.
+
+If an out-of-scope defect prevents the current step from satisfying its acceptance criteria, stop and report the dependency blocker unless it can be resolved within the approved scope.
+
+### 7.4 Review Verdict Validation
+
+Assess whether the reviewer's overall verdict is justified by its findings and the actual implementation.
+
+- Do not automatically accept FAIL when the reported defects are incorrect.
+- Do not automatically accept PASS when genuine defects or unmet acceptance criteria remain.
+- Do not change, overwrite, or reinterpret the independent reviewer's recorded verdict.
+- If the verdict is unjustified, request another independent review with concrete supporting evidence.
+- An invalid FAIL verdict does not authorize progression to the next step.
+- An invalid PASS verdict does not authorize progression to the next step.
+
+An explicit independent PASS supported by actual verification evidence remains mandatory.
+
+### 7.5 Loop Detection and Prevention
+
+Before implementing any remediation, determine whether the review-fix-review cycle is making meaningful progress.
+
+Detect potential loops, including:
+
+- The same finding repeatedly appearing across rounds without new evidence.
+- Equivalent findings being repeatedly reported using different wording.
+- Successive rounds recommending contradictory changes.
+- A later review requesting reversal of a previous review's fix.
+- Repeated modifications to the same code without resolving the underlying issue.
+- Previously rejected findings repeatedly reappearing without new evidence.
+- Remediation repeatedly introducing regressions in previously resolved areas.
+- Repeated fixes addressing symptoms rather than root causes.
+- No meaningful progress in resolving genuine defects across successive rounds.
+
+Do not repeatedly apply equivalent fixes or alternate between contradictory implementations.
+
+If a potential loop is detected:
+
+1. Pause remediation of the affected findings.
+2. Compare historical review reports, assessments, implementation changes, and test results.
+3. Identify the underlying root cause of the repeated or contradictory findings.
+4. Re-evaluate the issue against the authoritative requirements and design.
+5. Determine whether the loop is caused by an ineffective fix, reviewer misunderstanding, ambiguous requirements, conflicting design constraints, or inconsistent review criteria.
+6. Develop a materially different remediation approach if a genuine defect remains.
+7. Add targeted regression tests where appropriate to prevent recurrence.
+8. If the reviewer is incorrect, provide concrete counter-evidence in the next independent review prompt.
+9. Request targeted independent re-evaluation while retaining full-step review coverage.
+
+If the same underlying issue persists across three consecutive review rounds without meaningful progress, stop repeating equivalent remediation attempts and perform an explicit root-cause analysis.
+
+If a potential loop is detected earlier, investigate it immediately rather than waiting for three rounds.
+
+If the loop cannot be resolved without changing approved requirements, making an unauthorized design decision, or requiring human intervention, stop and report the blocker.
+
+Do not continue consuming review rounds merely to reach MAX_REVIEW_ROUNDS.
+
+### 7.6 Review Assessment Artifact
+
+Save the assessment for each round to:
+
+```text
+.reviews/<step-id>/round_<NN>_assessment.md
+```
+
+Include:
+
+- Step ID and review round.
+- Original independent review verdict.
+- Assessment of verdict validity.
+- Finding-by-finding validation.
+- Finding classifications.
+- Evidence and rationale.
+- Related historical findings.
+- Previously attempted remediation.
+- Root-cause analysis where applicable.
+- Duplicate, recurring, or contradictory findings.
+- Loop detection status.
+- Proposed remediation actions.
+- Disputed findings and supporting counter-evidence.
+- Decision to proceed, remediate, request re-evaluation, or stop.
+
+Complete this assessment before modifying implementation files.
+
+Never modify Copilot's original review report to reflect the assessment.
+
+## 8. Mandatory Defect Resolution Policy
+
+This policy applies to all implementation steps, self-reviews, independent review rounds, and integration reviews.
+
+- Fix every verified in-scope defect, regardless of its reported severity.
+- Do not use severity or blocking status to decide whether a genuine defect should be fixed.
+- Do not defer genuine defects as technical debt merely to obtain a PASS verdict.
+- Address root causes rather than superficial symptoms.
+- Do not confuse optional enhancements or subjective preferences with genuine defects.
+- Do not make unnecessary changes to correct implementations.
+- Do not accept PASS if any verified in-scope defect remains unresolved.
+- Apply historical comparison and loop prevention to all findings, regardless of severity.
+- Verify that remediation does not introduce new defects or regressions.
+
+Correctness and verification evidence take priority over severity classification and agreement between agents.
+
+## 9. Review-Fix-Review Loop
+
+After each independent review and the mandatory assessment:
+
+### PASS
+
+- Confirm that the verdict is justified.
+- Confirm all quality gates are satisfied.
+- Confirm no verified in-scope defects remain unresolved.
+- Confirm no unresolved review contradictions or remediation loops remain.
+- Update the existing implementation progress tracking.
+- Proceed automatically to the next target step.
+
+If the assessment identifies genuine unresolved defects despite a PASS verdict, fix them and request another independent review.
+
+### FAIL
+
+- Validate all findings before modifying any implementation.
+- Compare all findings against previous review rounds.
+- Check for duplicate findings, recurring issues, contradictory recommendations, and potential remediation loops.
+- Remediate every verified in-scope defect.
+- Do not implement unnecessary changes for invalid, duplicate, resolved, or out-of-scope findings.
+- Avoid unrelated refactoring.
+- Perform another thorough self-review.
+- Run relevant tests and validation checks.
+- Verify that remediation has not reintroduced previously resolved defects.
+- Generate an updated review prompt.
+- Include relevant historical findings, remediation evidence, and disputed findings.
+- Request another independent Copilot review.
+
+If all reported defects are invalid, do not make unnecessary code changes. Request independent re-evaluation with supporting counter-evidence.
+
+### BLOCKED
+
+- Investigate and resolve the blocker if possible.
+- Validate whether the reported blocker actually exists.
+- Retry independent review after resolving the blocker.
+- Stop and report the blocker if human intervention is required.
+
+Repeat the review-assessment-fix-review cycle until Copilot explicitly returns a justified PASS.
+
+Allow a maximum of MAX_REVIEW_ROUNDS independent review attempts per target step.
+
+Count all review attempts, including failed invocations, BLOCKED results, and independent re-evaluations, toward the limit.
+
+If the maximum is reached without a justified PASS, stop and report the unresolved findings and blockers.
+
+Never treat CLI errors, timeouts, incomplete reports, missing verdicts, or successful process exit codes as evidence of review PASS.
+
+## 10. Quality Gate
+
+Do not proceed to the next target step unless:
+
+- Implementation is complete.
+- Self-review is complete.
+- Relevant tests and validation checks pass.
+- Mandatory acceptance criteria are satisfied.
+- All independent review findings have been critically assessed.
+- All verified in-scope defects have been resolved, regardless of severity.
+- No unresolved review contradictions or remediation loops remain.
+- The latest independent Copilot review explicitly returns PASS.
+- The PASS verdict is supported by the actual implementation and verification evidence.
+- No implementation changes have been made since the successful independent review that would invalidate its verdict.
+
+If changes are made after PASS, repeat relevant testing and independent review.
+
+Update the existing implementation progress tracking with:
+
+- Implementation status.
+- Self-review status.
+- Test results.
+- Independent review verdict.
+- Review round count.
+- Final review report path.
+- Final assessment path.
+- Optional recommendations, if any.
+- Out-of-scope defects, if any.
+
+## 11. Integration Review
+
+After all TARGET_STEPS individually pass their quality gates, and when TARGET_STEPS contains more than one step:
+
+1. Perform a combined integration self-review covering all target steps.
+2. Verify cross-step dependencies, interfaces, and integration contracts.
+3. Check for inconsistent assumptions between implementations.
+4. Run relevant integration and regression tests.
+5. Fix all genuine in-scope defects identified during integration self-review.
+6. Generate an integration-specific review prompt.
+7. Conduct an independent Copilot integration review.
+8. Critically assess all integration review findings.
+9. Compare findings against previous individual-step and integration review history.
+10. Apply the same finding validation, historical comparison, loop prevention, and mandatory defect resolution policies.
+11. Repeat the review-assessment-fix-review cycle until a justified PASS is obtained.
+
+Allow a maximum of MAX_REVIEW_ROUNDS independent integration review attempts.
+
+Derive the integration review directory dynamically from the target step IDs:
+
+```text
+.reviews/<target-step-ids>_integration/
+```
+
+Use the same artifact naming convention and mandatory Copilot configuration.
+
+If integration fixes affect previously approved steps, revalidate those steps and obtain a new independent PASS wherever the previous verdict has been invalidated.
+
+Do not reset review attempt counters merely because integration remediation requires revisiting a previous step.
+
+If TARGET_STEPS contains only one step, no separate combined integration review is required, but relevant integration and regression tests must still be performed.
+
+## 12. Execution Constraints
+
+- Continue autonomously between target steps and review rounds.
+- Do not request confirmation unless human intervention is genuinely required.
+- Never skip a quality gate.
+- Never blindly implement independent review recommendations.
+- Never modify correct implementation merely to satisfy an incorrect review finding.
+- Never ignore a genuine in-scope defect based on its severity.
+- Never repeatedly apply equivalent fixes without evidence of progress.
+- Never alternate between contradictory implementations without resolving the underlying conflict.
+- Never weaken requirements, acceptance criteria, or tests to obtain PASS.
+- Never suppress or conceal legitimate review findings.
+- Never manipulate the reviewer into returning PASS.
+- Never fabricate test results or verification evidence.
+- Prioritize correctness and evidence over agreement between agents.
+- Preserve unrelated working tree changes.
+- Follow existing project conventions.
+- Do not create additional orchestration scripts.
+- Do not modify AGENTS.md.
+- Do not create unnecessary tracking documents.
+- Capture the relevant working tree state before each Copilot invocation and compare it after the invocation.
+- Verify that Copilot has not made unauthorized modifications to project files during independent review.
+- If unauthorized modifications are detected, investigate them and invalidate the affected review. Do not blindly revert files that may contain existing user changes.
+- Preserve enough execution state to support resuming after context compaction or session interruption.
+- Do not mark incomplete work as completed.
+- Stop early if further autonomous execution cannot make meaningful progress.
+- Enforce MAX_REVIEW_ROUNDS as a hard limit, not a target number of review rounds.
+
+## 13. Completion
+
+After all TARGET_STEPS and the applicable integration review pass, or execution stops due to an unresolved blocker, report:
+
+- Implementation status of each target step.
+- Summary of implementation changes.
+- Self-review and test results.
+- Independent review verdicts.
+- Number of review attempts per step.
+- Number of verified defects resolved.
+- Invalid or unsupported findings rejected.
+- Duplicate and recurring findings identified.
+- Previously resolved defects that regressed.
+- Contradictory review recommendations detected.
+- Review loops detected and how they were resolved.
+- Integration review results.
+- Final review and assessment artifact paths.
+- Optional recommendations, if any.
+- Out-of-scope defects, if any.
+- Unresolved defects and blockers, if any.
+- Recommended next actions if execution could not complete.
+
+Stop after all specified TARGET_STEPS have passed their applicable quality gates, or when an unresolved blocker or review limit prevents further progress.
+
+Do not proceed to any unspecified steps.
+
+Do not mark a parent implementation phase as completed unless all its required sub-steps and acceptance criteria have been satisfied.
+
+Begin execution now.

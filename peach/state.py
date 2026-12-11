@@ -35,8 +35,9 @@ from .artifacts import (
 )
 
 
-_SCHEMA_VERSION = 2
+_SCHEMA_VERSION = 3
 _VFS_NAME = b"peach-anchored-v1"
+_RUN_PLAN_BINDING_FORMAT = "peach-run-plan-binding-1"
 _HELD_RUN_STAGES = frozenset(
     {
         "paused",
@@ -49,15 +50,52 @@ _HELD_RUN_STAGES = frozenset(
     }
 )
 _ACTIVE_RESUME_STAGES = frozenset(
-    {"ready", "evaluating", "reviewed", "fix_required", "step_accepted"}
+    {
+        "ready",
+        "implementing",
+        "self_review",
+        "testing",
+        "evaluating",
+        "reviewed",
+        "fix_required",
+        "step_accepted",
+    }
 )
 _DECISION_LIFECYCLE_TRANSITIONS = MappingProxyType(
     {
+        "coder_attempt_started": (
+            "implementing",
+            frozenset({"ready", "fix_required", "step_accepted"}),
+        ),
+        "coder_handback": ("self_review", frozenset({"implementing"})),
+        "coder_handback_reused": ("self_review", frozenset({"ready"})),
+        "self_review_clear": ("testing", frozenset({"self_review"})),
+        "self_review_findings": ("fix_required", frozenset({"self_review"})),
+        "checks_passed": ("ready", frozenset({"testing"})),
+        "checks_failed": ("fix_required", frozenset({"testing"})),
+        "repair_context_saved": (
+            "fix_required",
+            frozenset({"fix_required"}),
+        ),
+        "handover_confirmed": (
+            "step_accepted",
+            frozenset({"step_accepted"}),
+        ),
+        "plan_final_checks_failed": (
+            "step_accepted",
+            frozenset({"step_accepted"}),
+        ),
+        "plan_final_checks_passed": (
+            "step_accepted",
+            frozenset({"step_accepted"}),
+        ),
         "evaluation_started": (
             "evaluating",
             frozenset({"ready", "fix_required", "step_accepted"}),
         ),
         "review_recorded": ("reviewed", frozenset({"evaluating", "reviewed"})),
+        "coder_dispute_submitted": ("reviewed", frozenset({"reviewed"})),
+        "dispute_review_recorded": ("reviewed", frozenset({"reviewed"})),
         "step_rejected": ("fix_required", frozenset({"evaluating", "reviewed"})),
         "step_accepted_pass": ("step_accepted", frozenset({"reviewed"})),
         "step_accepted_by_owner": ("step_accepted", frozenset({"reviewed"})),
@@ -287,6 +325,79 @@ _TERMINAL_RUN_EVENTS = frozenset(
 )
 
 
+def _reject_duplicate_json_keys(
+    pairs: list[tuple[str, object]],
+) -> dict[str, object]:
+    """Reject JSON objects that repeat a key instead of keeping its last value.
+
+    Run-start evidence decides whether final-report validation is mandatory,
+    so duplicate keys must not make that decision parser-dependent.
+    """
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate JSON object key: {key}")
+        result[key] = value
+    return result
+
+
+def _reject_nonstandard_json_constant(value: str) -> None:
+    """Reject NaN and infinities, which Python accepts outside standard JSON."""
+    raise ValueError(f"Nonstandard JSON constant: {value}")
+
+
+def _read_run_start_bindings(
+    artifacts: ArtifactStore,
+    references: Sequence[str],
+) -> tuple[tuple[str, bytes, dict[str, object]], ...]:
+    """Strictly scan every run-start reference and retain plan bindings.
+
+    Completion and public report replay must inspect the same complete set of
+    references. Otherwise an unreadable extra reference or a binding hidden
+    beside ordinary metadata could make the two boundaries disagree.
+
+    Args:
+        artifacts: The artifact store attached to the run lifecycle.
+        references: All evidence digests on the canonical ``run_started``
+            event, in their recorded order.
+
+    Returns:
+        Each plan-binding digest, its exact bytes, and its parsed object.
+        Readable non-binding values are checked and discarded as they are
+        scanned, so large metadata artifacts do not accumulate in memory.
+
+    Raises:
+        RunLifecycleConflictError: A reference is unavailable, malformed,
+            duplicated-key, nonstandard JSON, or too deeply nested to parse.
+    """
+    binding_records: list[tuple[str, bytes, dict[str, object]]] = []
+    for reference in references:
+        try:
+            encoded = artifacts.read(reference)
+        except (OSError, RuntimeError, TypeError, ValueError) as error:
+            raise RunLifecycleConflictError(
+                "A run-start evidence reference is unavailable; completion "
+                "cannot determine whether a final report is required"
+            ) from error
+        try:
+            document = json.loads(
+                encoded,
+                object_pairs_hook=_reject_duplicate_json_keys,
+                parse_constant=_reject_nonstandard_json_constant,
+            )
+        except (RecursionError, TypeError, ValueError) as error:
+            raise RunLifecycleConflictError(
+                "A run-start evidence reference is corrupt; completion "
+                "cannot determine whether a final report is required"
+            ) from error
+        if (
+            isinstance(document, dict)
+            and document.get("format") == _RUN_PLAN_BINDING_FORMAT
+        ):
+            binding_records.append((reference, encoded, document))
+    return tuple(binding_records)
+
+
 class DuplicateCommandError(ValueError):
     """A committed event already uses the requested command ID."""
 
@@ -364,6 +475,30 @@ class AuditEvent:
     evidence: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class _PlanCompletionAuthorization:
+    """In-process Runner capability for one locked plan-completion commit."""
+
+    store_secret: object
+    run_id: str
+    expected_version: int
+    actor: str
+    report_digest: str
+    verify_live_state: Callable[[], None]
+
+
+@dataclass(frozen=True)
+class _FinalCheckAuthorization:
+    """In-process Runner capability for one durable successful final check."""
+
+    store_secret: object
+    run_id: str
+    expected_version: int
+    actor: str
+    attempt_id: str
+    evidence: tuple[str, ...]
+
+
 class StateStore:
     """Keep workflow state and artifacts in a dedicated private directory.
 
@@ -397,6 +532,8 @@ class StateStore:
         finally:
             os.close(descriptor)
         self._initialize()
+        self._plan_completion_secret = object()
+        self._final_check_secret = object()
         self.artifacts = ArtifactStore(
             directory / "artifacts", parent_fd=self._directory_fd
         )
@@ -432,8 +569,27 @@ class StateStore:
             resumable=bool(row["resumable"]),
         )
 
+    def _was_legacy_completed_run_migrated(self, run_id: str) -> bool:
+        """Return whether v1 migration preserved this completion as legacy.
+
+        A migrated completion remains visible in lifecycle state for
+        compatibility. Its report can load only when public validation also
+        finds matching accepted-step events in the retained audit history.
+        """
+        with self._connect() as database:
+            row = database.execute(
+                "SELECT 1 FROM legacy_unverified_completions WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()
+        return row is not None
+
     def audit_events(self, run_id: str) -> tuple[AuditEvent, ...]:
-        """Read committed events in version order, or an empty tuple."""
+        """Read committed events in version order, or an empty tuple.
+
+        Raises:
+            RunLifecycleConflictError: If retained evidence JSON is malformed,
+                non-standard, or not a list of string references.
+        """
         with self._connect() as database:
             rows = database.execute(
                 "SELECT * FROM audit_events WHERE run_id = ? ORDER BY version",
@@ -443,7 +599,23 @@ class StateStore:
         for row in rows:
             fields = dict(row)
             # SQLite stores references as JSON; expose an immutable tuple.
-            fields["evidence"] = tuple(json.loads(fields["evidence"]))
+            try:
+                evidence = json.loads(
+                    fields["evidence"],
+                    object_pairs_hook=_reject_duplicate_json_keys,
+                    parse_constant=_reject_nonstandard_json_constant,
+                )
+            except (RecursionError, TypeError, ValueError) as error:
+                raise RunLifecycleConflictError(
+                    "Audit event evidence JSON is malformed"
+                ) from error
+            if not isinstance(evidence, list) or any(
+                not isinstance(reference, str) for reference in evidence
+            ):
+                raise RunLifecycleConflictError(
+                    "Audit event evidence must be a list of references"
+                )
+            fields["evidence"] = tuple(evidence)
             events.append(AuditEvent(**fields))
         return tuple(events)
 
@@ -886,6 +1058,7 @@ class StateStore:
         command_id: str | None = None,
         actor: str = "runner",
         evidence: Sequence[str] = (),
+        _completion_authorization: _PlanCompletionAuthorization | None = None,
     ) -> AuditEvent:
         """Durably end a run and start the 30-day raw-log boundary.
 
@@ -913,6 +1086,15 @@ class StateStore:
             raise RunNotFoundError(f"Run does not exist: {run_id}")
         history = self.audit_events(run_id)
         self._validate_lifecycle_source(run_id, state, history, actor)
+        self._validate_completed_run_report(
+            run_id,
+            actor,
+            stage,
+            evidence,
+            state=state,
+            history=history,
+        )
+
         if state.ended:
             with self.artifacts.lifecycle_lock() as registry:
                 state = self.get_state(run_id)
@@ -978,7 +1160,201 @@ class StateStore:
             ended=True,
             ended_at=normalized,
             resumable=False,
+            _completion_authorization=_completion_authorization,
         )
+
+    def _authorize_plan_completion(
+        self,
+        run_id: str,
+        *,
+        expected_version: int,
+        actor: str,
+        report_digest: str,
+        verify_live_state: Callable[[], None],
+    ) -> _PlanCompletionAuthorization:
+        """Issue a store-local capability after validating a live report.
+
+        The capability is private to this open StateStore instance and binds
+        the exact run version, actor, report and Runner-owned live-state check.
+        It is used only by the completed-plan transition path; the latter
+        invokes the callback after SQLite has verified its write version and
+        evidence, immediately before the state and audit rows are committed.
+        """
+        if not callable(verify_live_state):
+            raise TypeError("A live-state completion validator is required")
+        if (
+            not isinstance(report_digest, str)
+            or re.fullmatch(r"[0-9a-f]{64}", report_digest) is None
+        ):
+            raise RunLifecycleConflictError("A sealed completion report is required")
+        state = self.get_state(run_id)
+        if state is None:
+            raise RunNotFoundError(f"Run does not exist: {run_id}")
+        if state.ended or state.version != expected_version:
+            raise StateConflictError(
+                f"Run {run_id} changed before plan-completion authorization"
+            )
+        history = self.audit_events(run_id)
+        self._validate_lifecycle_source(run_id, state, history, actor)
+        plan_bound = self._validate_completed_run_report(
+            run_id,
+            actor,
+            "completed",
+            (report_digest,),
+            state=state,
+            history=history,
+        )
+        if not plan_bound:
+            raise RunLifecycleConflictError(
+                "A Runner plan-completion authorization requires a plan-bound run"
+            )
+        return _PlanCompletionAuthorization(
+            self._plan_completion_secret,
+            run_id,
+            expected_version,
+            actor,
+            report_digest,
+            verify_live_state,
+        )
+
+    def _authorize_final_check_attempt(
+        self,
+        run_id: str,
+        *,
+        expected_version: int,
+        actor: str,
+        attempt_id: str,
+        evidence: Sequence[str],
+    ) -> _FinalCheckAuthorization:
+        """Issue a capability for the Runner's validated final-check result."""
+        if not isinstance(attempt_id, str) or not attempt_id.strip():
+            raise RunLifecycleConflictError("A final check attempt ID is required")
+        references = tuple(evidence)
+        if not references or any(
+            not isinstance(reference, str)
+            or re.fullmatch(r"[0-9a-f]{64}", reference) is None
+            for reference in references
+        ):
+            raise RunLifecycleConflictError("Final check evidence is incomplete")
+        state = self.get_state(run_id)
+        if (
+            state is None
+            or state.ended
+            or state.stage != "step_accepted"
+            or state.version != expected_version
+        ):
+            raise StateConflictError(
+                f"Run {run_id} changed before final-check authorization"
+            )
+        history = self.audit_events(run_id)
+        self._validate_lifecycle_source(run_id, state, history, actor)
+        for reference in references:
+            self.artifacts.verify(reference, run_id=run_id, attempt_id=attempt_id)
+        return _FinalCheckAuthorization(
+            self._final_check_secret,
+            run_id,
+            expected_version,
+            actor,
+            attempt_id,
+            references,
+        )
+
+    def _final_check_commit_guard(
+        self,
+        authorization: _FinalCheckAuthorization | None,
+        *,
+        run_id: str,
+        expected_version: int,
+        stage: str,
+        actor: str,
+        attempt_id: str | None,
+        evidence: tuple[str, ...],
+    ) -> Callable[[], None]:
+        """Require a Runner capability matching the exact check audit event."""
+        if (
+            not isinstance(authorization, _FinalCheckAuthorization)
+            or authorization.store_secret is not self._final_check_secret
+            or authorization.run_id != run_id
+            or authorization.expected_version != expected_version
+            or authorization.actor != actor
+            or authorization.attempt_id != attempt_id
+            or authorization.evidence != evidence
+            or stage != "step_accepted"
+        ):
+            raise RunLifecycleConflictError(
+                "A successful final-check event requires current Runner authorization"
+            )
+        return lambda: None
+
+    def _validate_completed_run_report(
+        self,
+        run_id: str,
+        actor: str,
+        stage: str,
+        evidence: Sequence[str],
+        *,
+        state: RunState | None = None,
+        history: tuple[AuditEvent, ...] | None = None,
+    ) -> bool:
+        """Replay required completion reports and return whether scope is bound."""
+        if stage != "completed":
+            return False
+        current_state = state if state is not None else self.get_state(run_id)
+        if current_state is None:
+            raise RunNotFoundError(f"Run does not exist: {run_id}")
+        current_history = history if history is not None else self.audit_events(run_id)
+        if current_history and actor != current_history[0].actor:
+            # Preserve the terminal transaction's established actor failure
+            # before doing more expensive report replay.
+            return False
+        accepted_events = tuple(
+            event
+            for event in current_history
+            if event.event_type in {"step_accepted_pass", "step_accepted_by_owner"}
+        )
+        plan_bound_run = False
+        if (
+            current_history
+            and current_history[0].event_type == "run_started"
+            and current_history[0].evidence
+        ):
+            binding_records = _read_run_start_bindings(
+                self.artifacts, current_history[0].evidence
+            )
+            if len(binding_records) > 1:
+                raise RunLifecycleConflictError(
+                    "Run-start evidence contains multiple plan bindings"
+                )
+            plan_bound_run = bool(binding_records)
+        if stage == "completed" and (accepted_events or plan_bound_run):
+            if len(evidence) != 1:
+                raise RunLifecycleConflictError(
+                    "A plan-bound run or run with accepted steps requires one "
+                    "sealed final report before completion"
+                )
+            # Import lazily to keep the report and decision layers from forming
+            # a module-import cycle with StateStore.
+            from .report import (
+                FinalReportError,
+                validate_final_report_for_completion,
+            )
+
+            try:
+                validate_final_report_for_completion(
+                    self.artifacts,
+                    self,
+                    evidence[0],
+                    run_id=run_id,
+                    events=current_history,
+                    run_state=current_state,
+                )
+            except FinalReportError as error:
+                raise RunLifecycleConflictError(
+                    "A run cannot complete without a report matching its full "
+                    "accepted plan history"
+                ) from error
+            return True
+        return False
 
     close_run = end_run
     mark_run_ended = end_run
@@ -1156,6 +1532,70 @@ class StateStore:
                 _held_pause_authorized=True,
             )
 
+    def replace_held_checkpoint(
+        self,
+        run_id: str,
+        *,
+        expected_version: int,
+        command_id: str,
+        actor: str,
+        evidence: Sequence[str],
+    ) -> AuditEvent:
+        """Append a replacement checkpoint while keeping a run held.
+
+        This narrow lifecycle operation records newly verified reconciliation
+        evidence, such as a plan-drift preview, without briefly making the
+        run active. It is valid only for the exact current held state and
+        appends another held ``run_resumed`` event so recovery gates can bind
+        future decisions to the replacement checkpoint.
+        """
+        if type(expected_version) is not int or expected_version < 1:
+            raise StateConflictError("Expected held checkpoint version is invalid")
+        state = self.get_state(run_id)
+        if (
+            state is None
+            or state.ended
+            or not state.resumable
+            or state.stage not in _HELD_RUN_STAGES
+            or state.version != expected_version
+        ):
+            raise RunLifecycleConflictError(
+                f"Run {run_id} has no matching held checkpoint to replace"
+            )
+        with self.artifacts.lifecycle_lock() as registry:
+            self._sync_lifecycle_from_state_locked(registry, run_id)
+            state = self.get_state(run_id)
+            history = self.audit_events(run_id)
+            if (
+                state is None
+                or state.ended
+                or not state.resumable
+                or state.version != expected_version
+                or not history
+                or history[0].event_type != "run_started"
+                or history[0].actor != actor
+                or history[-1].event_type != "run_resumed"
+                or history[-1].stage != state.stage
+                or history[-1].version != state.version
+            ):
+                raise RunLifecycleConflictError(
+                    f"Run {run_id} held checkpoint history is not replaceable"
+                )
+            return self._transition_impl(
+                run_id,
+                expected_version=expected_version,
+                stage=state.stage,
+                command_id=command_id,
+                actor=actor,
+                event_type="run_resumed",
+                evidence=evidence,
+                ended=False,
+                ended_at=None,
+                resumable=True,
+                _lifecycle_registry=registry,
+                _held_pause_authorized=True,
+            )
+
     def resume_run(
         self,
         run_id: str,
@@ -1268,6 +1708,8 @@ class StateStore:
         ended_at: datetime | str | None = None,
         resumable: bool | None = None,
         before_commit: Callable[[], None] | None = None,
+        _completion_authorization: _PlanCompletionAuthorization | None = None,
+        _final_check_authorization: _FinalCheckAuthorization | None = None,
     ) -> AuditEvent:
         """Commit a transition, optionally validating external state in SQLite.
 
@@ -1279,6 +1721,21 @@ class StateStore:
             raise TypeError("before_commit must be callable")
         stage = _require_canonical_stage(stage)
         normalized_stage = stage
+        final_check_commit_guard: Callable[[], None] | None = None
+        if event_type == "plan_final_checks_passed":
+            final_check_commit_guard = self._final_check_commit_guard(
+                _final_check_authorization,
+                run_id=run_id,
+                expected_version=expected_version,
+                stage=stage,
+                actor=actor,
+                attempt_id=attempt_id,
+                evidence=tuple(evidence),
+            )
+        elif _final_check_authorization is not None:
+            raise RunLifecycleConflictError(
+                "Final-check authorization applies only to a successful final check"
+            )
         if event_type == "run_resumed" and normalized_stage in _ACTIVE_RESUME_STAGES:
             raise RunLifecycleConflictError(
                 "Use resume_run to restore an active lifecycle stage"
@@ -1323,6 +1780,88 @@ class StateStore:
         if lifecycle_change:
             with self.artifacts.lifecycle_lock() as registry:
                 self._sync_lifecycle_from_state_locked(registry, run_id)
+                completion_live_check: Callable[[], None] | None = None
+                completion_report_check: Callable[[], None] | None = None
+                if event_type == "run_ended" and normalized_stage == "completed":
+                    state = self.get_state(run_id)
+                    if state is None:
+                        raise RunNotFoundError(f"Run does not exist: {run_id}")
+                    history = self.audit_events(run_id)
+                    plan_bound = self._validate_completed_run_report(
+                        run_id,
+                        actor,
+                        normalized_stage,
+                        evidence,
+                        state=state,
+                        history=history,
+                    )
+                    if plan_bound:
+                        completion_live_check = self._completion_live_check(
+                            _completion_authorization,
+                            run_id=run_id,
+                            expected_version=expected_version,
+                            actor=actor,
+                            evidence=evidence,
+                        )
+                        from .report import _load_final_report_document
+
+                        completion_time = (
+                            utc_timestamp(ended_at)
+                            if ended_at is not None
+                            else utc_timestamp()
+                        )
+                        try:
+                            report = _load_final_report_document(
+                                self.artifacts, evidence[0]
+                            )
+                        except ValueError as error:
+                            raise RunLifecycleConflictError(
+                                "A plan-bound completion report is unavailable"
+                            ) from error
+                        if report["completed_at"] != completion_time:
+                            raise RunLifecycleConflictError(
+                                "The report timestamp must match the terminal end time"
+                            )
+
+                        def revalidate_completion_report() -> None:
+                            """Replay all report evidence at the SQLite boundary."""
+                            self._validate_completed_run_report(
+                                run_id,
+                                actor,
+                                normalized_stage,
+                                evidence,
+                                state=state,
+                                history=history,
+                            )
+                            latest_report = _load_final_report_document(
+                                self.artifacts, evidence[0]
+                            )
+                            if latest_report["completed_at"] != completion_time:
+                                raise RunLifecycleConflictError(
+                                    "The report timestamp changed before completion"
+                                )
+
+                        completion_report_check = revalidate_completion_report
+
+                def validate_before_commit() -> None:
+                    """Recheck caller and Runner proofs at the SQL boundary."""
+                    if before_commit is not None:
+                        before_commit()
+                    if completion_live_check is not None:
+                        completion_live_check()
+                    if completion_report_check is not None:
+                        completion_report_check()
+                    if final_check_commit_guard is not None:
+                        final_check_commit_guard()
+
+                guarded_before_commit = (
+                    validate_before_commit
+                    if before_commit is not None
+                    or completion_live_check is not None
+                    or completion_report_check is not None
+                    or final_check_commit_guard is not None
+                    else None
+                )
                 return self._transition_impl(
                     run_id,
                     expected_version=expected_version,
@@ -1335,9 +1874,20 @@ class StateStore:
                     ended=ended,
                     ended_at=ended_at,
                     resumable=resumable,
-                    before_commit=before_commit,
+                    before_commit=guarded_before_commit,
                     _lifecycle_registry=registry,
                 )
+        effective_before_commit = before_commit
+        if final_check_commit_guard is not None:
+            prior_before_commit = effective_before_commit
+
+            def validate_final_check_before_commit() -> None:
+                """Recheck the store-local final-check capability before write."""
+                if prior_before_commit is not None:
+                    prior_before_commit()
+                final_check_commit_guard()
+
+            effective_before_commit = validate_final_check_before_commit
         return self._transition_impl(
             run_id,
             expected_version=expected_version,
@@ -1350,9 +1900,34 @@ class StateStore:
             ended=ended,
             ended_at=ended_at,
             resumable=resumable,
-            before_commit=before_commit,
+            before_commit=effective_before_commit,
             _lifecycle_registry=None,
         )
+
+    def _completion_live_check(
+        self,
+        authorization: _PlanCompletionAuthorization | None,
+        *,
+        run_id: str,
+        expected_version: int,
+        actor: str,
+        evidence: Sequence[str],
+    ) -> Callable[[], None]:
+        """Require a capability matching this exact report transition."""
+        if (
+            not isinstance(authorization, _PlanCompletionAuthorization)
+            or authorization.store_secret is not self._plan_completion_secret
+            or authorization.run_id != run_id
+            or authorization.expected_version != expected_version
+            or authorization.actor != actor
+            or len(evidence) != 1
+            or authorization.report_digest != evidence[0]
+            or not callable(authorization.verify_live_state)
+        ):
+            raise RunLifecycleConflictError(
+                "A plan-bound run requires current Runner authorization to complete"
+            )
+        return authorization.verify_live_state
 
     def _sync_lifecycle_from_state_locked(
         self,
@@ -1873,8 +2448,31 @@ class StateStore:
                     if version == 1:
                         self._migrate_schema_v1(database)
                         version = _SCHEMA_VERSION
+            if version == 2:
+                with database:
+                    database.execute("BEGIN IMMEDIATE")
+                    version = database.execute(version_query).fetchone()[0]
+                    if version == 2:
+                        self._migrate_schema_v2(database)
+                        version = _SCHEMA_VERSION
             if version != _SCHEMA_VERSION:
                 raise RuntimeError(f"Unsupported state schema version {version}")
+
+    @staticmethod
+    def _create_legacy_completion_table(database: sqlite3.Connection) -> None:
+        """Create provenance storage for pre-report completed runs."""
+        database.execute(
+            """CREATE TABLE IF NOT EXISTS legacy_unverified_completions (
+                run_id TEXT PRIMARY KEY NOT NULL
+                    REFERENCES run_state (run_id),
+                migrated_from INTEGER NOT NULL CHECK (migrated_from = 1)
+            )"""
+        )
+
+    def _migrate_schema_v2(self, database: sqlite3.Connection) -> None:
+        """Add legacy-completion provenance in schema version three."""
+        self._create_legacy_completion_table(database)
+        database.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 
     def _migrate_schema_v1(self, database: sqlite3.Connection) -> None:
         """Replay-safe migration from state schema version one."""
@@ -1927,6 +2525,7 @@ class StateStore:
                 timestamp TEXT NOT NULL
             )"""
         )
+        self._create_legacy_completion_table(database)
         run_rows = database.execute(
             "SELECT run_id, version, stage FROM run_state"
         ).fetchall()
@@ -2005,6 +2604,14 @@ class StateStore:
                     )
                 normalized_end = parsed_end.isoformat()
                 migration_stage = expected_stage
+                if migration_stage == "completed":
+                    # Preserve the historical lifecycle state, but keep its
+                    # completion from serving as current report authorization.
+                    database.execute(
+                        """INSERT OR IGNORE INTO legacy_unverified_completions
+                           (run_id, migrated_from) VALUES (?, 1)""",
+                        (run_id,),
+                    )
                 database.execute(
                     """UPDATE audit_events
                        SET stage = ?, event_type = 'run_ended', timestamp = ?
@@ -2033,7 +2640,7 @@ class StateStore:
         database.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 
     def _create_schema(self, database: sqlite3.Connection) -> None:
-        """Create version two inside the caller's transaction."""
+        """Create version three inside the caller's transaction."""
         existing = database.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone()
         if existing is not None:
             raise RuntimeError("Cannot initialize nonempty unversioned state")
@@ -2095,5 +2702,6 @@ class StateStore:
                 timestamp TEXT NOT NULL
             )"""
         )
+        self._create_legacy_completion_table(database)
         # Store the version in the same transaction as the schema creation.
         database.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")

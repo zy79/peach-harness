@@ -39,7 +39,11 @@ from .candidate import (
 from .checks import (
     CheckContractConfirmationError,
     CheckContractSource,
+    CheckReceiptVerificationError,
     RequiredCheck,
+    _RECEIPT_FORMAT,
+    _validate_persisted_check_attempt_receipt,
+    _validate_persisted_check_receipt,
     _select_cumulative_checks,
     load_check_contracts,
 )
@@ -75,6 +79,8 @@ _DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 _RECORD_FORMAT = "peach-step-decision-3"
 _EVALUATION_FORMAT = "peach-step-evaluation-2"
 _ATTESTATION_FORMAT = "peach-cumulative-check-attestation-1"
+_HUMAN_RESPONSE_ENVELOPE_FORMAT = "peach-human-response-attestation-envelope-1"
+_CRITERION_ENVELOPE_FORMAT = "peach-criterion-attestation-envelope-1"
 _RUNTIME_REVIEW_VERIFICATION_FORMAT = "peach-runtime-review-verification-1"
 _ATTESTATION_FIELDS = frozenset(
     {
@@ -100,6 +106,37 @@ _RUNTIME_REVIEW_VERIFICATION_FIELDS = frozenset(
         "source_evidence_reference",
     }
 )
+
+
+def _event_step_id(event: AuditEvent) -> str | None:
+    """Return the step encoded by a runner command ID when it matches its event.
+
+    Runner-owned lifecycle commands use the stable shape
+    ``runner:<run_id>:<step_id>:<event_type>:<nonce>``. Replay paths share this
+    parser so they apply the same run, step, and event binding as live
+    orchestration. Accepted records written before the event-specific command
+    ID format used the ``decision`` phase; callers must also verify the
+    immutable decision action against the accepted event type for that form.
+    Unrecognized or malformed command IDs have no step identity.
+    """
+
+    if not isinstance(event.command_id, str):
+        return None
+    prefix = f"runner:{event.run_id}:"
+    if not event.command_id.startswith(prefix):
+        return None
+    remainder = event.command_id[len(prefix) :]
+    parts = remainder.rsplit(":", 2)
+    if len(parts) != 3 or not parts[0] or not parts[2]:
+        return None
+    if parts[1] != event.event_type and not (
+        parts[1] == "decision"
+        and event.event_type in {"step_accepted_pass", "step_accepted_by_owner"}
+    ):
+        return None
+    return parts[0]
+
+
 _POLICY_FIELDS = frozenset(
     {
         "owner_id",
@@ -111,7 +148,16 @@ _POLICY_FIELDS = frozenset(
     }
 )
 _ACTIVE_RUN_STAGES = frozenset(
-    {"ready", "evaluating", "reviewed", "fix_required", "step_accepted"}
+    {
+        "ready",
+        "implementing",
+        "self_review",
+        "testing",
+        "evaluating",
+        "reviewed",
+        "fix_required",
+        "step_accepted",
+    }
 )
 _HELD_RUN_STAGES = frozenset(
     {
@@ -664,6 +710,7 @@ def record_review(
                     command_id=command_id,
                     actor=verified.envelope.binding.reviewer_session_id,
                     event_type="review_recorded",
+                    attempt_id=verified.envelope.binding.attempt_id,
                     evidence=(verified.digest, verification_digest),
                     before_commit=validate_before_commit,
                 )
@@ -1348,7 +1395,18 @@ def _verify_current_human_responses(
         raise AcceptanceBlockedError(
             "Human-response authority attestation is unavailable"
         ) from error
-    return reference
+    return _publish_bound_authority_attestation(
+        artifacts,
+        envelope_format=_HUMAN_RESPONSE_ENVELOPE_FORMAT,
+        authority_id=registered.identity,
+        binding=binding,
+        claims={
+            "action": action,
+            "policy_digest": policy.digest,
+            "responses": responses,
+        },
+        source_attestation_reference=reference,
+    )
 
 
 def _verify_persisted_human_responses(
@@ -1375,6 +1433,18 @@ def _verify_persisted_human_responses(
         raise AcceptanceBlockedError(
             "Decision omits its registered human-response attestation"
         )
+    source_reference = _validate_bound_authority_attestation(
+        artifacts,
+        attestation_reference,
+        envelope_format=_HUMAN_RESPONSE_ENVELOPE_FORMAT,
+        authority_id=policy.human_authority_id,
+        binding=binding,
+        claims={
+            "action": action,
+            "policy_digest": policy.digest,
+            "responses": responses,
+        },
+    )
     registered = _registered_human_response_authority(policy, authority)
     try:
         persisted = registered.verify_persisted_responses(
@@ -1383,8 +1453,8 @@ def _verify_persisted_human_responses(
             policy,
             action,
             responses,
-            attestation_reference,
-            evidence_references,
+            source_reference,
+            _unique_references((*evidence_references, source_reference)),
         )
     except Exception as error:
         if isinstance(error, DecisionError):
@@ -1657,6 +1727,28 @@ def _validate_decision_lifecycle(
             raise UnauthorizedDecisionError(
                 "An evaluation must be recorded by the configured runner"
             )
+        if (
+            event.event_type
+            in {
+                "coder_attempt_started",
+                "coder_handback",
+                "coder_handback_reused",
+                "self_review_clear",
+                "self_review_findings",
+                "checks_passed",
+                "checks_failed",
+                "plan_final_checks_passed",
+                "plan_final_checks_failed",
+                "repair_context_saved",
+                "handover_confirmed",
+                "coder_dispute_submitted",
+                "dispute_review_recorded",
+            }
+            and event.actor != runner_id
+        ):
+            raise UnauthorizedDecisionError(
+                "Runner lifecycle events must be recorded by the configured runner"
+            )
         expected_stage, allowed_sources = transition
         if stage != expected_stage or previous_stage not in allowed_sources:
             raise StaleDecisionError(
@@ -1790,6 +1882,59 @@ def _capture_runtime_review(
     return artifacts.publish(_json_bytes(verification))
 
 
+def validate_persisted_runtime_review_provenance(
+    artifacts: ArtifactStore,
+    binding: EvaluationBinding,
+    review_digest: str,
+    verification_digest: str,
+) -> dict[str, object]:
+    """Validate the retained runtime-review provenance envelope offline.
+
+    This verifies the immutable linkage recorded at acceptance without
+    requiring the runtime review authority to be registered again. It does
+    not independently authenticate the original process observation; that
+    verification occurs before the review is accepted and is retained in the
+    audit event. Local administrator tampering is outside this evidence
+    contract.
+    """
+    document = _record_document(
+        artifacts,
+        verification_digest,
+        expected_format=_RUNTIME_REVIEW_VERIFICATION_FORMAT,
+        expected_fields=_RUNTIME_REVIEW_VERIFICATION_FIELDS,
+    )
+    authority_id = document.get("authority_id")
+    source_reference = document.get("source_evidence_reference")
+    if (
+        document.get("binding") != asdict(binding)
+        or document.get("review_digest") != review_digest
+        or not isinstance(authority_id, str)
+        or not authority_id.strip()
+        or "\x00" in authority_id
+        or not isinstance(source_reference, str)
+        or not _DIGEST_RE.fullmatch(source_reference)
+    ):
+        raise DecisionError("Runtime review provenance record is stale or malformed")
+    envelope = _read_stored_review(artifacts, review_digest)
+    review_binding = envelope.binding
+    if (
+        envelope.source != "runtime"
+        or review_binding.run_id != binding.run_id
+        or review_binding.step_id != binding.step_id
+        or review_binding.plan_digest != binding.plan_digest
+        or review_binding.candidate_digest != binding.candidate_digest
+        or review_binding.evaluation_id != binding.evaluation_id
+    ):
+        raise DecisionError(
+            "Persisted runtime review differs from its evaluation binding"
+        )
+    try:
+        artifacts.verify(source_reference)
+    except (OSError, RuntimeError, TypeError, ValueError) as error:
+        raise DecisionError("Runtime review source evidence is unavailable") from error
+    return document
+
+
 def _verify_persisted_runtime_review(
     artifacts: ArtifactStore,
     binding: EvaluationBinding,
@@ -1799,22 +1944,11 @@ def _verify_persisted_runtime_review(
 ) -> None:
     """Revalidate a saved runtime provenance record through its exact authority."""
 
-    document = _record_document(
-        artifacts,
-        verification_digest,
-        expected_format=_RUNTIME_REVIEW_VERIFICATION_FORMAT,
-        expected_fields=_RUNTIME_REVIEW_VERIFICATION_FIELDS,
+    document = validate_persisted_runtime_review_provenance(
+        artifacts, binding, review_digest, verification_digest
     )
     authority_id = document["authority_id"]
     source_reference = document["source_evidence_reference"]
-    if (
-        document["binding"] != asdict(binding)
-        or document["review_digest"] != review_digest
-        or not isinstance(authority_id, str)
-        or not isinstance(source_reference, str)
-        or not _DIGEST_RE.fullmatch(source_reference)
-    ):
-        raise DecisionError("Runtime review provenance record is stale or malformed")
     authority = _REGISTERED_RUNTIME_REVIEW_AUTHORITIES.get(authority_id)
     if (
         authority is None
@@ -1826,19 +1960,6 @@ def _verify_persisted_runtime_review(
         )
     try:
         envelope = _read_stored_review(artifacts, review_digest)
-        review_binding = envelope.binding
-        if (
-            envelope.source != "runtime"
-            or review_binding.run_id != binding.run_id
-            or review_binding.step_id != binding.step_id
-            or review_binding.plan_digest != binding.plan_digest
-            or review_binding.candidate_digest != binding.candidate_digest
-            or review_binding.evaluation_id != binding.evaluation_id
-        ):
-            raise DecisionError(
-                "Persisted runtime review differs from its evaluation binding"
-            )
-        artifacts.verify(source_reference)
         verified = authority.verify_persisted_review(
             artifacts, binding, envelope, source_reference
         )
@@ -1855,7 +1976,10 @@ def _verify_persisted_runtime_review(
 
 
 def _load_plan_item(
-    artifacts: ArtifactStore, binding: EvaluationBinding
+    artifacts: ArtifactStore,
+    binding: EvaluationBinding,
+    *,
+    preserve_plan_drift: bool = False,
 ) -> tuple[ConfirmedPlan, PlanItem]:
     """Reopen the approved plan and locate the exact dispatchable step."""
 
@@ -1870,6 +1994,8 @@ def _load_plan_item(
     except StaleDecisionError:
         raise
     except PlanReconciliationRequired as error:
+        if preserve_plan_drift:
+            raise
         raise StaleDecisionError(
             "Confirmed plan requires owner reconciliation"
         ) from error
@@ -2008,6 +2134,95 @@ def _record_document(
     if set(document) != expected_fields or document.get("format") != expected_format:
         raise DecisionError("A decision evidence record is noncanonical or malformed")
     return document
+
+
+def _canonical_json_value(value: object) -> object:
+    """Normalize JSON-compatible values to the stored list/object form."""
+    return json.loads(_json_bytes(value).decode("utf-8"))
+
+
+def _publish_bound_authority_attestation(
+    artifacts: ArtifactStore,
+    *,
+    envelope_format: str,
+    authority_id: str,
+    binding: EvaluationBinding,
+    claims: Mapping[str, object],
+    source_attestation_reference: str,
+) -> str:
+    """Bind opaque authority evidence to the exact PEACH decision context."""
+    if not isinstance(source_attestation_reference, str) or not _DIGEST_RE.fullmatch(
+        source_attestation_reference
+    ):
+        raise AcceptanceBlockedError("Authority returned an invalid attestation")
+    try:
+        artifacts.verify(source_attestation_reference)
+    except (OSError, RuntimeError, TypeError, ValueError) as error:
+        raise AcceptanceBlockedError("Authority attestation is unavailable") from error
+    document = {
+        "format": envelope_format,
+        "authority_id": authority_id,
+        "binding": asdict(binding),
+        "source_attestation_reference": source_attestation_reference,
+        "claims": _canonical_json_value(dict(claims)),
+    }
+    try:
+        return artifacts.publish(_json_bytes(document))
+    except (OSError, RuntimeError, TypeError, ValueError) as error:
+        raise AcceptanceBlockedError(
+            "Bound authority attestation could not be retained"
+        ) from error
+
+
+def _validate_bound_authority_attestation(
+    artifacts: ArtifactStore,
+    reference: str,
+    *,
+    envelope_format: str,
+    authority_id: str,
+    binding: EvaluationBinding,
+    claims: Mapping[str, object],
+) -> str:
+    """Validate an offline authority envelope and return its source receipt."""
+    if not isinstance(authority_id, str) or not authority_id.strip():
+        raise AcceptanceBlockedError("Decision has no authority identity")
+    try:
+        document = _record_document(
+            artifacts,
+            reference,
+            expected_format=envelope_format,
+            expected_fields=frozenset(
+                {
+                    "format",
+                    "authority_id",
+                    "binding",
+                    "source_attestation_reference",
+                    "claims",
+                }
+            ),
+        )
+    except DecisionError as error:
+        raise AcceptanceBlockedError(
+            "Authority attestation envelope is invalid"
+        ) from error
+    source_reference = document.get("source_attestation_reference")
+    if (
+        document.get("authority_id") != authority_id
+        or document.get("binding") != asdict(binding)
+        or document.get("claims") != _canonical_json_value(dict(claims))
+        or not isinstance(source_reference, str)
+        or not _DIGEST_RE.fullmatch(source_reference)
+    ):
+        raise AcceptanceBlockedError(
+            "Authority attestation is not bound to the persisted decision"
+        )
+    try:
+        artifacts.verify(source_reference)
+    except (OSError, RuntimeError, TypeError, ValueError) as error:
+        raise AcceptanceBlockedError(
+            "Authority source attestation is unavailable"
+        ) from error
+    return source_reference
 
 
 def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -2173,6 +2388,7 @@ def _recorded_review_digests(
         if (
             event.run_id != review_binding.run_id
             or event.actor != review_binding.reviewer_session_id
+            or event.attempt_id != review_binding.attempt_id
         ):
             raise DecisionError("Review audit event does not match its envelope")
         if (
@@ -2335,10 +2551,16 @@ def _revalidate_accepted_review(
     review_digest: str,
     verification_digest: str,
     evidence_references: tuple[str, ...],
+    *,
+    preserve_plan_drift: bool = False,
 ) -> VerifiedReview:
     """Revalidate the full retained review chain and every runtime authority."""
 
-    confirmed, _ = _load_plan_item(artifacts, binding)
+    confirmed, _ = _load_plan_item(
+        artifacts,
+        binding,
+        preserve_plan_drift=preserve_plan_drift,
+    )
     review_events: list[tuple[AuditEvent, object]] = []
     for event in events:
         if (
@@ -2357,7 +2579,9 @@ def _revalidate_accepted_review(
             ) from error
         if (
             event.run_id != envelope.binding.run_id
+            or _event_step_id(event) != envelope.binding.step_id
             or event.actor != envelope.binding.reviewer_session_id
+            or event.attempt_id != envelope.binding.attempt_id
             or envelope.source != "runtime"
         ):
             raise DecisionError("Accepted review event differs from its envelope")
@@ -2393,7 +2617,11 @@ def _revalidate_accepted_review(
         ):
             raise DecisionError("Accepted review differs from its evaluation")
         historical_policy = _evaluation_policy(artifacts, matches[0])
-        historical_plan, _ = _load_plan_item(artifacts, evaluation)
+        historical_plan, _ = _load_plan_item(
+            artifacts,
+            evaluation,
+            preserve_plan_drift=preserve_plan_drift,
+        )
         _require_policy_owner(historical_policy, historical_plan)
         if (
             envelope.reviewer_profile_id != historical_policy.reviewer_profile_id
@@ -2425,6 +2653,7 @@ def _revalidate_accepted_review(
             prior_review_digests,
             latest_envelope.binding,
             allow_presentation_lineage=True,
+            preserve_plan_drift=preserve_plan_drift,
         )
         prior_finding_ids = tuple(
             dict.fromkeys(
@@ -2444,7 +2673,12 @@ def _revalidate_accepted_review(
                 prior_review_digests=prior_review_digests,
             ),
             allow_presentation_lineage=True,
+            preserve_plan_drift=preserve_plan_drift,
         )
+    except PlanReconciliationRequired as error:
+        if preserve_plan_drift:
+            raise
+        raise DecisionError("Accepted review chain could not be revalidated") from error
     except Exception as error:
         raise DecisionError("Accepted review chain could not be revalidated") from error
     if latest_review.digest != review_digest:
@@ -2467,6 +2701,8 @@ def _validate_replayed_review_history(
         tuple[str, str], list[tuple[AuditEvent, EvaluationBinding]]
     ],
     terminal_events: dict[tuple[str, str], AuditEvent],
+    *,
+    preserve_plan_drift: bool = False,
 ) -> None:
     """Revalidate every retained review against its evaluation and authority."""
 
@@ -2486,7 +2722,9 @@ def _validate_replayed_review_history(
         review_binding = envelope.binding
         if (
             event.run_id != review_binding.run_id
+            or _event_step_id(event) != review_binding.step_id
             or event.actor != review_binding.reviewer_session_id
+            or event.attempt_id != review_binding.attempt_id
         ):
             raise DecisionError("Review audit event does not match its envelope")
         evaluation_key = (review_binding.run_id, review_binding.evaluation_id)
@@ -2550,6 +2788,7 @@ def _validate_replayed_review_history(
                     tuple(prior_digests),
                     review_binding,
                     allow_presentation_lineage=True,
+                    preserve_plan_drift=preserve_plan_drift,
                 )
                 prior_finding_ids = tuple(
                     dict.fromkeys(
@@ -2569,7 +2808,14 @@ def _validate_replayed_review_history(
                         prior_review_digests=tuple(prior_digests),
                     ),
                     allow_presentation_lineage=True,
+                    preserve_plan_drift=preserve_plan_drift,
                 )
+            except PlanReconciliationRequired as error:
+                if preserve_plan_drift:
+                    raise
+                raise DecisionError(
+                    "Recorded review history could not be revalidated"
+                ) from error
             except Exception as error:
                 raise DecisionError(
                     "Recorded review history could not be revalidated"
@@ -2584,6 +2830,8 @@ def _validate_terminal_history(
     events: tuple[AuditEvent, ...],
     plan_digest: str,
     confirmed: ConfirmedPlan,
+    *,
+    preserve_plan_drift: bool = False,
 ) -> None:
     """Reject conflicting terminal and review events in the complete history.
 
@@ -2865,6 +3113,7 @@ def _validate_terminal_history(
         evaluation_records,
         evaluation_generations,
         terminal_by_evaluation,
+        preserve_plan_drift=preserve_plan_drift,
     )
 
     accepted_prefix: list[str] = []
@@ -2890,8 +3139,10 @@ def _validate_terminal_history(
             envelope = _read_stored_review(artifacts, event.evidence[0])
         except Exception as error:
             raise DecisionError("A post-acceptance review is invalid") from error
-        if event.run_id != envelope.binding.run_id or event.actor != (
-            envelope.binding.reviewer_session_id
+        if (
+            event.run_id != envelope.binding.run_id
+            or event.actor != (envelope.binding.reviewer_session_id)
+            or event.attempt_id != envelope.binding.attempt_id
         ):
             raise DecisionError("A post-acceptance review differs from its event")
         accepted = accepted_by_step.get(envelope.binding.step_id)
@@ -2915,6 +3166,7 @@ def _accepted_steps(
     *,
     runner_id: str | None = None,
     run_state: RunState | None = None,
+    preserve_plan_drift: bool = False,
 ) -> tuple[str, ...]:
     """Reconstruct accepted steps under the runner bound by run-start history.
 
@@ -2928,6 +3180,8 @@ def _accepted_steps(
     try:
         confirmed = load_confirmed_plan(artifacts, confirmed.artifact_digest)
     except PlanReconciliationRequired as error:
+        if preserve_plan_drift:
+            raise
         raise StaleDecisionError(
             "Confirmed plan requires owner reconciliation"
         ) from error
@@ -2946,7 +3200,13 @@ def _accepted_steps(
     _validate_decision_lifecycle(
         events, events[0].run_id, runner_id, run_state=run_state
     )
-    _validate_terminal_history(artifacts, events, plan_digest, confirmed)
+    _validate_terminal_history(
+        artifacts,
+        events,
+        plan_digest,
+        confirmed,
+        preserve_plan_drift=preserve_plan_drift,
+    )
     accepted: list[str] = []
     accepted_events = {
         "step_accepted_pass": "accept_pass",
@@ -2976,6 +3236,7 @@ def _accepted_steps(
             raise DecisionError("Accepted decision binding is invalid") from error
         if (
             decision_binding.run_id != event.run_id
+            or _event_step_id(event) != decision_binding.step_id
             or not _is_plan_digest_in_presentation_lineage(
                 artifacts, confirmed, decision_binding.plan_digest
             )
@@ -3082,6 +3343,7 @@ def _accepted_steps(
             review_digest=review_digest,
             verification_digest=verification_digest,
             evidence_references=tuple(evidence_references),
+            preserve_plan_drift=preserve_plan_drift,
         )
         review_envelope = review.envelope
         if (
@@ -3421,6 +3683,137 @@ def _accepted_steps(
     return result
 
 
+def load_accepted_step_result(
+    artifacts: ArtifactStore,
+    state: StateStore,
+    *,
+    run_id: str,
+    step_id: str,
+    plan_digest: str,
+    runner_id: str,
+) -> tuple[EvaluationBinding, VerifiedReview, StepDecisionResult]:
+    """Reload one accepted step without repeating any workflow operation.
+
+    The complete accepted history is replayed first, so the returned binding,
+    review, and decision come from the same validated immutable records used by
+    ordinary acceptance. This supports idempotent recovery when a process stops
+    after committing acceptance but before returning its result.
+
+    Raises:
+        DecisionError: If the requested step has no unique valid acceptance or
+            any retained plan, evaluation, review, or decision evidence is
+            missing or inconsistent.
+        PlanReconciliationRequired: If the confirmed plan source changed and
+            the Owner must reconcile its source-linked preview before replay.
+    """
+    current = state.get_state(run_id)
+    if current is None:
+        raise DecisionError("Accepted run state is unavailable")
+    try:
+        confirmed = load_confirmed_plan(artifacts, plan_digest)
+    except (OSError, TypeError, ValueError) as error:
+        raise DecisionError("Accepted plan requires reconciliation") from error
+    events = state.audit_events(run_id)
+    accepted_steps = _accepted_steps(
+        artifacts,
+        events,
+        plan_digest,
+        confirmed,
+        runner_id=runner_id,
+        run_state=current,
+        preserve_plan_drift=True,
+    )
+    if step_id not in accepted_steps:
+        raise DecisionError("Requested step has no accepted decision")
+
+    accepted_events: list[tuple[AuditEvent, dict[str, object]]] = []
+    for event in events:
+        if event.event_type not in {"step_accepted_pass", "step_accepted_by_owner"}:
+            continue
+        if not event.evidence:
+            raise DecisionError("Accepted decision is missing its record")
+        document = _record_document(
+            artifacts,
+            event.evidence[0],
+            expected_format=_RECORD_FORMAT,
+            expected_fields=_DECISION_FIELDS,
+        )
+        raw_binding = document.get("binding")
+        if not isinstance(raw_binding, dict):
+            raise DecisionError("Accepted decision binding is malformed")
+        try:
+            binding = EvaluationBinding(**raw_binding)
+        except TypeError as error:
+            raise DecisionError("Accepted decision binding is malformed") from error
+        if binding.step_id == step_id:
+            accepted_events.append((event, document))
+    if len(accepted_events) != 1:
+        raise DecisionError("Accepted step does not have one unique decision")
+
+    decision_event, document = accepted_events[0]
+    raw_binding = document.get("binding")
+    if not isinstance(raw_binding, dict):
+        raise DecisionError("Accepted decision binding is malformed")
+    try:
+        binding = EvaluationBinding(**raw_binding)
+    except TypeError as error:
+        raise DecisionError("Accepted decision binding is malformed") from error
+    evaluations = [
+        event
+        for event in events
+        if event.event_type == "evaluation_started"
+        and event.version < decision_event.version
+        and event.evidence
+        and _evaluation_binding(artifacts, event) == binding
+    ]
+    if len(evaluations) != 1:
+        raise DecisionError("Accepted step has no unique evaluation record")
+    policy = _evaluation_policy(artifacts, evaluations[0])
+    review_digest = document.get("review_digest")
+    evidence_references = document.get("evidence_references")
+    if (
+        not isinstance(review_digest, str)
+        or not isinstance(evidence_references, list)
+        or any(not isinstance(value, str) for value in evidence_references)
+    ):
+        raise DecisionError("Accepted step is missing review evidence")
+    review_events = [
+        event
+        for event in events
+        if event.event_type == "review_recorded"
+        and event.version < decision_event.version
+        and event.evidence
+        and event.evidence[0] == review_digest
+    ]
+    if len(review_events) != 1 or len(review_events[0].evidence) != 2:
+        raise DecisionError("Accepted review provenance is missing")
+    review = _revalidate_accepted_review(
+        artifacts,
+        events,
+        decision_event,
+        binding,
+        policy,
+        review_digest,
+        review_events[0].evidence[1],
+        tuple(evidence_references),
+        preserve_plan_drift=True,
+    )
+    action_by_event = {
+        "step_accepted_pass": "accept_pass",
+        "step_accepted_by_owner": "accept_by_owner",
+    }
+    action = action_by_event.get(decision_event.event_type)
+    if action is None or document.get("action") != action:
+        raise DecisionError("Accepted step decision action is inconsistent")
+    decision = StepDecisionResult(
+        action=action,
+        record_digest=decision_event.evidence[0],
+        event=decision_event,
+        accepted_steps=accepted_steps,
+    )
+    return binding, review, decision
+
+
 def _required_checks(
     artifacts: ArtifactStore,
     binding: EvaluationBinding,
@@ -3640,6 +4033,528 @@ def _verify_persisted_cumulative_evidence(
         )
 
 
+def verify_final_cumulative_checks(
+    artifacts: ArtifactStore,
+    workspace: ManagedWorkspace,
+    binding: EvaluationBinding,
+    confirmed: ConfirmedPlan,
+    accepted_prefix: tuple[str, ...],
+    final_decision: StepDecisionResult,
+) -> VerifiedCumulativeChecks:
+    """Verify fresh whole-plan check receipts for final completion.
+
+    The final accepted decision identifies the qualified verifier used by the
+    ordinary acceptance gate. Reuse that verifier for a new evaluation bound
+    to the final candidate, with every earlier plan step accepted, so the
+    resulting required-check set covers the complete ordered plan.
+    """
+    items = confirmed.mapping.dispatchable_items
+    expected_prefix = tuple(item.id for item in items[:-1])
+    if (
+        not items
+        or binding.step_id != items[-1].id
+        or accepted_prefix != expected_prefix
+        or binding.run_id != final_decision.event.run_id
+        or final_decision.event.event_type
+        not in {"step_accepted_pass", "step_accepted_by_owner"}
+        or not final_decision.event.evidence
+        or final_decision.event.evidence[0] != final_decision.record_digest
+    ):
+        raise AcceptanceBlockedError(
+            "Final cumulative checks do not match the accepted plan history"
+        )
+    decision_document = _record_document(
+        artifacts,
+        final_decision.record_digest,
+        expected_format=_RECORD_FORMAT,
+        expected_fields=_DECISION_FIELDS,
+    )
+    raw_decision_binding = decision_document.get("binding")
+    if not isinstance(raw_decision_binding, dict):
+        raise AcceptanceBlockedError("Final accepted decision binding is malformed")
+    try:
+        accepted_binding = EvaluationBinding(**raw_decision_binding)
+    except (TypeError, ValueError) as error:
+        raise AcceptanceBlockedError(
+            "Final accepted decision binding is incomplete"
+        ) from error
+    if (
+        accepted_binding.run_id != binding.run_id
+        or accepted_binding.step_id != binding.step_id
+        or accepted_binding.plan_digest != binding.plan_digest
+        or accepted_binding.execution_revision != binding.execution_revision
+        or accepted_binding.check_contract_digest != binding.check_contract_digest
+        or accepted_binding.candidate_digest != binding.candidate_digest
+        or accepted_binding.policy_digest != binding.policy_digest
+        or accepted_binding.workspace_identity_digest
+        != binding.workspace_identity_digest
+    ):
+        raise AcceptanceBlockedError(
+            "Final check candidate differs from the accepted final step"
+        )
+    attestation_reference = decision_document.get("cumulative_attestation_digest")
+    if not isinstance(attestation_reference, str) or not _DIGEST_RE.fullmatch(
+        attestation_reference
+    ):
+        raise AcceptanceBlockedError(
+            "Final accepted step omits its cumulative verifier identity"
+        )
+    prior_attestation = _record_document(
+        artifacts,
+        attestation_reference,
+        expected_format=_ATTESTATION_FORMAT,
+        expected_fields=_ATTESTATION_FIELDS,
+    )
+    verifier_id = prior_attestation.get("verifier_id")
+    authority = (
+        _REGISTERED_PRODUCT_CUMULATIVE_AUTHORITIES.get(verifier_id)
+        if isinstance(verifier_id, str)
+        else None
+    )
+    if authority is None or getattr(authority, "identity", None) != verifier_id:
+        raise AcceptanceBlockedError(
+            "The accepted final step's cumulative verifier is unavailable"
+        )
+    required = _required_checks(artifacts, binding, confirmed, accepted_prefix)
+    return _verify_cumulative_evidence(
+        artifacts,
+        workspace,
+        authority,
+        binding,
+        accepted_prefix,
+        required,
+    )
+
+
+def revalidate_final_cumulative_checks(
+    artifacts: ArtifactStore,
+    binding: EvaluationBinding,
+    confirmed: ConfirmedPlan,
+    accepted_prefix: tuple[str, ...],
+    final_decision: StepDecisionResult,
+    attestation_reference: str,
+    check_evidence_references: tuple[str, ...],
+    *,
+    check_event_evidence_references: tuple[str, ...] | None = None,
+    audit_attempt_ids: tuple[str, ...] | None = None,
+) -> VerifiedCumulativeChecks:
+    """Revalidate the exact final check attestation during report replay."""
+    if not isinstance(check_evidence_references, tuple) or any(
+        not isinstance(reference, str) or not _DIGEST_RE.fullmatch(reference)
+        for reference in check_evidence_references
+    ):
+        raise AcceptanceBlockedError("Final check evidence references are malformed")
+    decision_document = _record_document(
+        artifacts,
+        final_decision.record_digest,
+        expected_format=_RECORD_FORMAT,
+        expected_fields=_DECISION_FIELDS,
+    )
+    prior_attestation_reference = decision_document.get("cumulative_attestation_digest")
+    if not isinstance(prior_attestation_reference, str) or not _DIGEST_RE.fullmatch(
+        prior_attestation_reference
+    ):
+        raise AcceptanceBlockedError(
+            "Accepted final decision has no cumulative verifier reference"
+        )
+    prior_attestation = _record_document(
+        artifacts,
+        prior_attestation_reference,
+        expected_format=_ATTESTATION_FORMAT,
+        expected_fields=_ATTESTATION_FIELDS,
+    )
+    verifier_id = prior_attestation.get("verifier_id")
+    authority = (
+        _REGISTERED_PRODUCT_CUMULATIVE_AUTHORITIES.get(verifier_id)
+        if isinstance(verifier_id, str)
+        else None
+    )
+    if authority is None or getattr(authority, "identity", None) != verifier_id:
+        raise AcceptanceBlockedError(
+            "The accepted final step's cumulative verifier is unavailable"
+        )
+    required = _required_checks(artifacts, binding, confirmed, accepted_prefix)
+    durable_evidence = validate_persisted_cumulative_checks(
+        artifacts,
+        binding,
+        confirmed,
+        accepted_prefix,
+        attestation_reference,
+        check_evidence_references,
+        check_event_evidence_references=check_event_evidence_references,
+        audit_attempt_ids=audit_attempt_ids,
+    )
+    if durable_evidence["verifier_id"] != verifier_id:
+        raise AcceptanceBlockedError(
+            "Final cumulative verifier differs from the accepted verifier"
+        )
+    expected_identities = tuple(durable_evidence["required_check_identities"])
+    receipts = tuple(
+        CumulativeCheckReceipt(**value) for value in durable_evidence["receipts"]
+    )
+    attempt_ids = tuple(durable_evidence["attempt_ids"])
+    attempt_set_digest = str(durable_evidence["attempt_set_digest"])
+    qualification_reference = str(durable_evidence["qualification_reference"])
+    evidence = _issue_cumulative_checks(
+        authority=authority,
+        binding=binding,
+        required_check_identities=expected_identities,
+        receipts=receipts,
+        attempt_ids=attempt_ids,
+        attempt_set_digest=attempt_set_digest,
+        attestation_reference=attestation_reference,
+        qualification_reference=qualification_reference,
+    )
+    decision_evidence = tuple(
+        dict.fromkeys(
+            (
+                attestation_reference,
+                qualification_reference,
+                *(receipt.receipt_digest for receipt in receipts),
+                *check_evidence_references,
+            )
+        )
+    )
+    _verify_persisted_cumulative_evidence(
+        artifacts,
+        binding,
+        accepted_prefix,
+        required,
+        evidence,
+        authority,
+        decision_evidence,
+    )
+    return evidence
+
+
+def validate_persisted_cumulative_checks(
+    artifacts: ArtifactStore,
+    binding: EvaluationBinding,
+    confirmed: ConfirmedPlan,
+    accepted_prefix: tuple[str, ...],
+    attestation_reference: str,
+    check_evidence_references: tuple[str, ...],
+    *,
+    accepted_evidence_references: tuple[str, ...] | None = None,
+    check_event_evidence_references: tuple[str, ...] | None = None,
+    audit_attempt_ids: tuple[str, ...] | None = None,
+) -> dict[str, object]:
+    """Validate durable cumulative-check records without a live authority.
+
+    This checks the exact plan-derived check set, attestation, qualification
+    record, receipt contents, and attempt index that were retained when the
+    acceptance was committed. It deliberately does not call the configured
+    verifier again: public report loading must work after runtime authorities
+    are gone. Authority verification remains a prerequisite when the evidence
+    is first accepted and during live completion replay. When the caller
+    supplies the complete audit attempt index, receipt IDs must be disjoint
+    from workflow-stage IDs while their evidence records remain distinct.
+    """
+    if (
+        not isinstance(accepted_prefix, tuple)
+        or not isinstance(check_evidence_references, tuple)
+        or any(
+            not isinstance(reference, str) or not _DIGEST_RE.fullmatch(reference)
+            for reference in check_evidence_references
+        )
+        or len(check_evidence_references) != len(set(check_evidence_references))
+        or (
+            accepted_evidence_references is not None
+            and (
+                not isinstance(accepted_evidence_references, tuple)
+                or any(
+                    not isinstance(reference, str)
+                    or not _DIGEST_RE.fullmatch(reference)
+                    for reference in accepted_evidence_references
+                )
+                or len(accepted_evidence_references)
+                != len(set(accepted_evidence_references))
+            )
+        )
+        or (
+            check_event_evidence_references is not None
+            and (
+                not isinstance(check_event_evidence_references, tuple)
+                or any(
+                    not isinstance(reference, str)
+                    or not _DIGEST_RE.fullmatch(reference)
+                    for reference in check_event_evidence_references
+                )
+                or len(check_event_evidence_references)
+                != len(set(check_event_evidence_references))
+            )
+        )
+        or (
+            audit_attempt_ids is not None
+            and (
+                not isinstance(audit_attempt_ids, tuple)
+                or any(
+                    not isinstance(value, str) or not value.strip()
+                    for value in audit_attempt_ids
+                )
+            )
+        )
+        or (check_event_evidence_references is not None and audit_attempt_ids is None)
+    ):
+        raise AcceptanceBlockedError("Persisted cumulative evidence is malformed")
+    plan_step_ids = tuple(item.id for item in confirmed.mapping.dispatchable_items)
+    if binding.step_id not in plan_step_ids:
+        raise AcceptanceBlockedError("Cumulative evidence names an unknown plan step")
+    step_index = plan_step_ids.index(binding.step_id)
+    if accepted_prefix != plan_step_ids[:step_index]:
+        raise AcceptanceBlockedError(
+            "Cumulative evidence does not cover the accepted plan prefix"
+        )
+    try:
+        attestation = _record_document(
+            artifacts,
+            attestation_reference,
+            expected_format=_ATTESTATION_FORMAT,
+            expected_fields=_ATTESTATION_FIELDS,
+        )
+    except (DecisionError, OSError, RuntimeError, TypeError, ValueError) as error:
+        raise AcceptanceBlockedError("Cumulative attestation is malformed") from error
+
+    required = _required_checks(artifacts, binding, confirmed, accepted_prefix)
+    expected_identities = tuple(item.check.identity for item in required)
+    required_by_identity = {item.check.identity: item for item in required}
+    verifier_id = attestation.get("verifier_id")
+    qualification_reference = attestation.get("qualification_reference")
+    raw_receipts = attestation.get("receipts")
+    raw_attempt_ids = attestation.get("attempt_ids")
+    raw_used_attempt_ids = attestation.get("used_attempt_ids")
+    attempt_set_digest = attestation.get("attempt_set_digest")
+    if (
+        attestation.get("binding") != asdict(binding)
+        or attestation.get("required_check_identities") != list(expected_identities)
+        or attestation.get("evidence_kind") != "product"
+        or not isinstance(verifier_id, str)
+        or not verifier_id.strip()
+        or "\x00" in verifier_id
+        or not isinstance(qualification_reference, str)
+        or not _DIGEST_RE.fullmatch(qualification_reference)
+        or not isinstance(raw_receipts, list)
+        or len(raw_receipts) != len(expected_identities)
+        or not isinstance(raw_attempt_ids, list)
+        or not raw_attempt_ids
+        or len(raw_attempt_ids) > 10_000
+        or any(
+            not isinstance(value, str) or not value.strip() for value in raw_attempt_ids
+        )
+        or len(raw_attempt_ids) != len(set(raw_attempt_ids))
+        or not isinstance(raw_used_attempt_ids, list)
+        or not isinstance(attempt_set_digest, str)
+        or not _DIGEST_RE.fullmatch(attempt_set_digest)
+        or _digest(_json_bytes(raw_attempt_ids)) != attempt_set_digest
+    ):
+        raise AcceptanceBlockedError(
+            "Cumulative attestation differs from its plan or attempt binding"
+        )
+
+    try:
+        qualification_bytes = artifacts.read(qualification_reference)
+        qualification = json.loads(
+            qualification_bytes.decode("utf-8"),
+            object_pairs_hook=_unique_object,
+            parse_constant=_reject_constant,
+        )
+        canonical_qualification = _json_bytes(qualification)
+    except (
+        OSError,
+        RuntimeError,
+        UnicodeError,
+        ValueError,
+        TypeError,
+        RecursionError,
+    ) as error:
+        raise AcceptanceBlockedError(
+            "Cumulative qualification evidence is malformed or unavailable"
+        ) from error
+    if (
+        not isinstance(qualification, dict)
+        or not qualification
+        or canonical_qualification != qualification_bytes
+        or qualification.get("verifier_id") != verifier_id
+        or qualification.get("qualified") is not True
+    ):
+        raise AcceptanceBlockedError(
+            "Cumulative qualification evidence differs from its verifier"
+        )
+
+    parsed_receipts: list[dict[str, object]] = []
+    receipt_attempts: list[str] = []
+    receipt_references: list[str] = []
+    retained_attempt_ids: set[str] | None = None
+    if check_event_evidence_references is not None:
+        retained_attempt_ids = _persisted_check_attempt_ids(
+            artifacts,
+            check_event_evidence_references,
+            binding,
+            required_by_identity,
+        )
+    for expected_identity, raw_receipt in zip(
+        expected_identities, raw_receipts, strict=True
+    ):
+        if not isinstance(raw_receipt, dict) or set(raw_receipt) != {
+            "check_identity",
+            "receipt_digest",
+            "attempt_id",
+            "outcome",
+        }:
+            raise AcceptanceBlockedError("Cumulative check receipt is malformed")
+        try:
+            receipt = CumulativeCheckReceipt(**raw_receipt)
+        except TypeError as error:
+            raise AcceptanceBlockedError(
+                "Cumulative check receipt is malformed"
+            ) from error
+        if (
+            receipt.check_identity != expected_identity
+            or receipt.outcome != "passed"
+            or receipt.attempt_id not in raw_attempt_ids
+            or receipt.attempt_id in receipt_attempts
+            or not isinstance(receipt.receipt_digest, str)
+            or not _DIGEST_RE.fullmatch(receipt.receipt_digest)
+        ):
+            raise AcceptanceBlockedError("Cumulative check receipt is stale")
+        required_check = required_by_identity[expected_identity]
+        try:
+            _validate_persisted_check_receipt(
+                artifacts,
+                receipt.receipt_digest,
+                required_check.check,
+                candidate_digest=binding.candidate_digest,
+                evaluation_id=binding.evaluation_id,
+                attempt_id=receipt.attempt_id,
+            )
+        except CheckReceiptVerificationError as error:
+            raise AcceptanceBlockedError(
+                "Cumulative check receipt does not match its confirmed check"
+            ) from error
+        receipt_attempts.append(receipt.attempt_id)
+        receipt_references.append(receipt.receipt_digest)
+        parsed_receipts.append(asdict(receipt))
+
+    if retained_attempt_ids is not None and retained_attempt_ids != set(
+        raw_attempt_ids
+    ):
+        raise AcceptanceBlockedError(
+            "Cumulative attempt index differs from retained per-check receipts"
+        )
+    if audit_attempt_ids is not None and set(raw_attempt_ids).intersection(
+        audit_attempt_ids
+    ):
+        raise AcceptanceBlockedError(
+            "Cumulative receipt attempts reuse a workflow attempt ID"
+        )
+
+    required_references = (
+        attestation_reference,
+        qualification_reference,
+        *receipt_references,
+        *check_evidence_references,
+    )
+    if (
+        raw_used_attempt_ids != receipt_attempts
+        or len(set(receipt_references)) != len(receipt_references)
+        or (
+            accepted_evidence_references is not None
+            and any(
+                reference not in accepted_evidence_references
+                for reference in required_references
+            )
+        )
+        or (
+            check_event_evidence_references is not None
+            and any(
+                reference not in check_event_evidence_references
+                for reference in receipt_references
+            )
+        )
+    ):
+        raise AcceptanceBlockedError(
+            "Cumulative check evidence references are invalid or lack check-event lineage"
+        )
+    try:
+        for reference in required_references:
+            artifacts.verify(reference)
+    except (OSError, RuntimeError, TypeError, ValueError) as error:
+        raise AcceptanceBlockedError(
+            "Cumulative check evidence is unavailable"
+        ) from error
+
+    return {
+        "binding": asdict(binding),
+        "required_check_identities": list(expected_identities),
+        "receipts": parsed_receipts,
+        "attempt_ids": list(raw_attempt_ids),
+        "used_attempt_ids": list(raw_used_attempt_ids),
+        "attempt_set_digest": attempt_set_digest,
+        "qualification_reference": qualification_reference,
+        "attestation_reference": attestation_reference,
+        "verifier_id": verifier_id,
+        "check_evidence_references": list(check_evidence_references),
+    }
+
+
+def _persisted_check_attempt_ids(
+    artifacts: ArtifactStore,
+    evidence_references: tuple[str, ...],
+    binding: EvaluationBinding,
+    required_by_identity: Mapping[str, RequiredCheck],
+) -> set[str]:
+    """Reconstruct check attempt IDs from retained receipt artifacts.
+
+    The Runner's check-event attempt ID identifies the outer check stage; each
+    receipt has its own per-command attempt ID. This index reads receipt
+    artifacts referenced by that event without conflating their evidence
+    records. The caller separately rejects reuse of one scalar ID across the
+    stage and command attempts.
+    """
+    retained_attempt_ids: set[str] = set()
+    for reference in evidence_references:
+        try:
+            encoded = artifacts.read(reference)
+            document = json.loads(
+                encoded.decode("utf-8"),
+                object_pairs_hook=_unique_object,
+                parse_constant=_reject_constant,
+            )
+        except (OSError, RuntimeError, UnicodeError, TypeError, ValueError):
+            continue
+        if not isinstance(document, dict) or document.get("format") != _RECEIPT_FORMAT:
+            continue
+        check_identity = document.get("check_identity")
+        required = required_by_identity.get(check_identity)
+        if required is None:
+            raise AcceptanceBlockedError(
+                "Retained check event contains a receipt outside its confirmed set"
+            )
+        try:
+            receipt = _validate_persisted_check_attempt_receipt(
+                artifacts,
+                reference,
+                required.check,
+                candidate_digest=binding.candidate_digest,
+                evaluation_id=binding.evaluation_id,
+            )
+        except CheckReceiptVerificationError as error:
+            raise AcceptanceBlockedError(
+                "Retained check-event receipt is malformed or stale"
+            ) from error
+        if (
+            receipt.check_identity != check_identity
+            or receipt.candidate_digest != binding.candidate_digest
+            or receipt.evaluation_id != binding.evaluation_id
+            or receipt.attempt_id in retained_attempt_ids
+        ):
+            raise AcceptanceBlockedError(
+                "Retained check-event attempt index is inconsistent"
+            )
+        retained_attempt_ids.add(receipt.attempt_id)
+    return retained_attempt_ids
+
+
 def _criterion_id(index: int, text: str) -> str:
     """Create a stable identifier for one criterion in a confirmed step."""
 
@@ -3773,7 +4688,19 @@ def _verify_current_criterion_evidence(
         raise AcceptanceBlockedError(
             "Criterion evidence attestation is unavailable"
         ) from error
-    return identity, reference
+    bound_reference = _publish_bound_authority_attestation(
+        artifacts,
+        envelope_format=_CRITERION_ENVELOPE_FORMAT,
+        authority_id=identity,
+        binding=binding,
+        claims={
+            "step_id": item.id,
+            "criterion_texts": [criterion.text for criterion in item.criteria],
+            "decisions": automatic_rows,
+        },
+        source_attestation_reference=reference,
+    )
+    return identity, bound_reference
 
 
 def _verify_persisted_criterion_evidence(
@@ -3807,6 +4734,18 @@ def _verify_persisted_criterion_evidence(
         raise AcceptanceBlockedError(
             "Decision omits its registered automatic-criterion attestation"
         )
+    source_reference = _validate_bound_authority_attestation(
+        artifacts,
+        attestation_reference,
+        envelope_format=_CRITERION_ENVELOPE_FORMAT,
+        authority_id=verifier_id,
+        binding=binding,
+        claims={
+            "step_id": item.id,
+            "criterion_texts": [criterion.text for criterion in item.criteria],
+            "decisions": automatic_rows,
+        },
+    )
     registered = _registered_criterion_evidence_authority(verifier_id, authority)
     try:
         valid = registered.verify_persisted_criteria(
@@ -3814,8 +4753,8 @@ def _verify_persisted_criterion_evidence(
             binding,
             item,
             automatic_rows,
-            attestation_reference,
-            evidence_references,
+            source_reference,
+            _unique_references((*evidence_references, source_reference)),
         )
     except Exception as error:
         if isinstance(error, DecisionError):
@@ -3866,6 +4805,184 @@ def _validate_approvals(
             (approval.authority_reference, *approval.evidence_references),
         )
     return approvals
+
+
+def _validate_persisted_decision_gates(
+    artifacts: ArtifactStore,
+    item: PlanItem,
+    binding: EvaluationBinding,
+    policy: AcceptancePolicy,
+    document: dict[str, object],
+) -> None:
+    """Validate saved criterion and approval rows without live authorities.
+
+    Public report loading must prove that every plan-defined acceptance gate
+    is represented by a current, ordered decision. It validates the rows and
+    PEACH authority envelopes against the plan, policy, binding, actors,
+    statuses, evidence, and exact response bundle. The wrapped authority
+    source remains available for a registered verifier to revalidate during
+    live history replay; public report loading does not claim cryptographic
+    proof of a human action or external verifier operation.
+    """
+    evidence_references = document.get("evidence_references")
+    if (
+        not isinstance(evidence_references, list)
+        or any(not isinstance(reference, str) for reference in evidence_references)
+        or len(evidence_references) != len(set(evidence_references))
+    ):
+        raise DecisionError("Persisted acceptance evidence references are malformed")
+    evidence = tuple(evidence_references)
+    _verify_references(artifacts, evidence)
+
+    raw_criteria = document.get("criterion_decisions")
+    if not isinstance(raw_criteria, list):
+        raise DecisionError("Persisted criterion decisions are malformed")
+    criteria: list[CriterionDecision] = []
+    criterion_fields = set(CriterionDecision.__dataclass_fields__)
+    for row in raw_criteria:
+        if (
+            not isinstance(row, dict)
+            or set(row) != criterion_fields
+            or not isinstance(row.get("binding"), dict)
+            or set(row["binding"]) != set(EvaluationBinding.__dataclass_fields__)
+            or not isinstance(row.get("evidence_references"), list)
+        ):
+            raise DecisionError("Persisted criterion decision is malformed")
+        try:
+            criteria.append(
+                CriterionDecision(
+                    criterion_id=row["criterion_id"],
+                    status=row["status"],
+                    method=row["method"],
+                    actor=row["actor"],
+                    binding=EvaluationBinding(**row["binding"]),
+                    evidence_references=tuple(row["evidence_references"]),
+                )
+            )
+        except (TypeError, ValueError) as error:
+            raise DecisionError("Persisted criterion decision is malformed") from error
+    checked_criteria = _validate_criteria(
+        artifacts, item, binding, policy, tuple(criteria)
+    )
+    if any(
+        not decision.evidence_references
+        or any(reference not in evidence for reference in decision.evidence_references)
+        for decision in checked_criteria
+    ):
+        raise AcceptanceBlockedError(
+            "Persisted criterion evidence is not included in the decision"
+        )
+
+    raw_approvals = document.get("approvals")
+    if not isinstance(raw_approvals, list):
+        raise DecisionError("Persisted approval decisions are malformed")
+    approvals: list[ApprovalDecision] = []
+    approval_fields = set(ApprovalDecision.__dataclass_fields__)
+    for row in raw_approvals:
+        if (
+            not isinstance(row, dict)
+            or set(row) != approval_fields
+            or not isinstance(row.get("binding"), dict)
+            or set(row["binding"]) != set(EvaluationBinding.__dataclass_fields__)
+            or not isinstance(row.get("evidence_references"), list)
+        ):
+            raise DecisionError("Persisted approval decision is malformed")
+        try:
+            approvals.append(
+                ApprovalDecision(
+                    gate_id=row["gate_id"],
+                    status=row["status"],
+                    actor=row["actor"],
+                    binding=EvaluationBinding(**row["binding"]),
+                    authority_reference=row["authority_reference"],
+                    evidence_references=tuple(row["evidence_references"]),
+                )
+            )
+        except (TypeError, ValueError) as error:
+            raise DecisionError("Persisted approval decision is malformed") from error
+    checked_approvals = _validate_approvals(
+        artifacts, item, binding, policy, tuple(approvals)
+    )
+    if any(
+        any(
+            reference not in evidence
+            for reference in (
+                approval.authority_reference,
+                *approval.evidence_references,
+            )
+        )
+        for approval in checked_approvals
+    ):
+        raise AcceptanceBlockedError(
+            "Persisted approval evidence is not included in the decision"
+        )
+
+    automatic_criteria = tuple(
+        asdict(value) for value in checked_criteria if value.method == "automatic"
+    )
+    criterion_verifier_id = document.get("criterion_verifier_id")
+    criterion_attestation_reference = document.get("criterion_attestation_reference")
+    if automatic_criteria:
+        if (
+            not isinstance(criterion_verifier_id, str)
+            or not criterion_verifier_id.strip()
+            or "\x00" in criterion_verifier_id
+            or not isinstance(criterion_attestation_reference, str)
+            or not _DIGEST_RE.fullmatch(criterion_attestation_reference)
+            or criterion_attestation_reference not in evidence
+        ):
+            raise AcceptanceBlockedError(
+                "Persisted automatic criteria omit their retained attestation"
+            )
+        _validate_bound_authority_attestation(
+            artifacts,
+            criterion_attestation_reference,
+            envelope_format=_CRITERION_ENVELOPE_FORMAT,
+            authority_id=criterion_verifier_id,
+            binding=binding,
+            claims={
+                "step_id": item.id,
+                "criterion_texts": [criterion.text for criterion in item.criteria],
+                "decisions": [asdict(value) for value in automatic_criteria],
+            },
+        )
+    elif (
+        criterion_verifier_id is not None or criterion_attestation_reference is not None
+    ):
+        raise DecisionError(
+            "Persisted decision has an unexpected automatic-criterion attestation"
+        )
+
+    action = document.get("action")
+    if action not in {"accept_pass", "accept_by_owner"}:
+        raise DecisionError("Persisted decision action is invalid")
+    human_responses = _human_response_bundle_from_document(action, document)
+    human_attestation_reference = document.get("human_response_attestation_reference")
+    if human_responses:
+        if (
+            not isinstance(human_attestation_reference, str)
+            or not _DIGEST_RE.fullmatch(human_attestation_reference)
+            or human_attestation_reference not in evidence
+        ):
+            raise AcceptanceBlockedError(
+                "Persisted human responses omit their retained attestation"
+            )
+        _validate_bound_authority_attestation(
+            artifacts,
+            human_attestation_reference,
+            envelope_format=_HUMAN_RESPONSE_ENVELOPE_FORMAT,
+            authority_id=policy.human_authority_id,
+            binding=binding,
+            claims={
+                "action": action,
+                "policy_digest": policy.digest,
+                "responses": human_responses,
+            },
+        )
+    elif human_attestation_reference is not None:
+        raise DecisionError(
+            "Persisted decision has an unexpected human-response attestation"
+        )
 
 
 def _validate_review(

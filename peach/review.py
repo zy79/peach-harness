@@ -940,6 +940,7 @@ def load_review_history(
     binding: ReviewBinding,
     *,
     allow_presentation_lineage: bool = False,
+    preserve_plan_drift: bool = False,
 ) -> tuple[VerifiedReview, ...]:
     """Load a complete review chain for one run, step and confirmed plan lineage.
 
@@ -948,16 +949,22 @@ def load_review_history(
     The default requires one exact plan digest. Callers that revalidate durable
     workflow history may opt into verified presentation-only ancestors; the
     artifact store then proves every allowed digest belongs to one unchanged
-    execution revision.
+    execution revision. Accepted-result replay may opt to preserve a
+    :class:`PlanReconciliationRequired` exception so its caller can persist
+    the source-linked preview instead of treating drift as malformed history.
     """
     if not isinstance(digests, tuple):
         raise ReviewProtocolError("Review history must be an ordered tuple")
     _validate_binding(binding)
     if type(allow_presentation_lineage) is not bool:
         raise ReviewProtocolError("Presentation-lineage policy must be boolean")
+    if type(preserve_plan_drift) is not bool:
+        raise ReviewProtocolError("Plan-drift preservation policy must be boolean")
     if allow_presentation_lineage:
         allowed_plan_digests = _confirmed_presentation_lineage(
-            store, binding.plan_digest
+            store,
+            binding.plan_digest,
+            preserve_plan_drift=preserve_plan_drift,
         )
     else:
         allowed_plan_digests = frozenset({binding.plan_digest})
@@ -1074,8 +1081,19 @@ def load_verified_review(
     expected: ReviewExpectation,
     *,
     allow_presentation_lineage: bool = False,
+    preserve_plan_drift: bool = False,
 ) -> VerifiedReview:
-    """Reload and revalidate a stored review against current expectations."""
+    """Reload and revalidate a stored review against current expectations.
+
+    When presentation lineage is enabled, callers normally receive
+    :class:`ReviewProtocolError` if the confirmed plan source needs Owner
+    reconciliation. Accepted-result replay may set ``preserve_plan_drift`` to
+    propagate that source-linked exception to its durable checkpoint handler.
+    """
+    if type(allow_presentation_lineage) is not bool:
+        raise ReviewProtocolError("Presentation-lineage policy must be boolean")
+    if type(preserve_plan_drift) is not bool:
+        raise ReviewProtocolError("Plan-drift preservation policy must be boolean")
     envelope = _read_stored_review(store, digest)
     verified = verify_review_envelope(envelope, expected)
     history = load_review_history(
@@ -1083,6 +1101,7 @@ def load_verified_review(
         expected.prior_review_digests,
         expected.binding,
         allow_presentation_lineage=allow_presentation_lineage,
+        preserve_plan_drift=preserve_plan_drift,
     )
     history_finding_ids = tuple(
         dict.fromkeys(
@@ -1095,7 +1114,9 @@ def load_verified_review(
         raise ReviewProtocolError("Review history does not match prior finding IDs")
     if allow_presentation_lineage:
         allowed_plan_digests = _confirmed_presentation_lineage(
-            store, expected.binding.plan_digest
+            store,
+            expected.binding.plan_digest,
+            preserve_plan_drift=preserve_plan_drift,
         )
     else:
         allowed_plan_digests = frozenset({expected.binding.plan_digest})
@@ -1111,7 +1132,10 @@ def load_verified_review(
 
 
 def _confirmed_presentation_lineage(
-    store: ArtifactStore, plan_digest: str
+    store: ArtifactStore,
+    plan_digest: str,
+    *,
+    preserve_plan_drift: bool = False,
 ) -> frozenset[str]:
     """Load the current presentation chain containing one bound plan record.
 
@@ -1120,6 +1144,9 @@ def _confirmed_presentation_lineage(
     immutable predecessor links then prove every included record has the same
     execution revision.
     """
+
+    if type(preserve_plan_drift) is not bool:
+        raise ReviewProtocolError("Plan-drift preservation policy must be boolean")
 
     try:
         current = load_confirmed_plan(store, plan_digest)
@@ -1138,7 +1165,13 @@ def _confirmed_presentation_lineage(
             current = load_confirmed_plan_record(store, current.previous_record_digest)
     except ReviewProtocolError:
         raise
-    except (OSError, PlanReconciliationRequired, TypeError, ValueError) as error:
+    except PlanReconciliationRequired as error:
+        if preserve_plan_drift:
+            raise
+        raise ReviewProtocolError(
+            "Confirmed plan presentation history is unavailable"
+        ) from error
+    except (OSError, TypeError, ValueError) as error:
         raise ReviewProtocolError(
             "Confirmed plan presentation history is unavailable"
         ) from error

@@ -31,6 +31,7 @@ from peach.checks import (
     _host_identity,
     _classify,
     _reserve_attempt,
+    _validate_persisted_check_receipt,
     _validate_supervisor_observation,
     execute_check,
 )
@@ -249,9 +250,7 @@ class AcceptingFixtureQualificationVerifier:
         return digest == self.accepted_digest and document.get("qualified") is True
 
 
-class AcceptingUnregisteredQualificationVerifier(
-    AcceptingFixtureQualificationVerifier
-):
+class AcceptingUnregisteredQualificationVerifier(AcceptingFixtureQualificationVerifier):
     """Claim non-fixture status without belonging to a production registry."""
 
     identity = "unregistered-accepting-verifier"
@@ -346,6 +345,7 @@ class CheckReceiptTests(unittest.TestCase):
         attempt_id: str = "attempt-1",
         declared_outputs: tuple[str, ...] = (),
         command: tuple[str, ...] | None = None,
+        environment: tuple[tuple[str, str], ...] = (),
     ) -> CheckReceipt:
         """Execute a Python fixture script through the explicit supervisor."""
         selected = supervisor or self.supervisor
@@ -359,6 +359,7 @@ class CheckReceiptTests(unittest.TestCase):
             command=command or (sys.executable, "-c", script),
             success_pattern=success_pattern,
             skipped_pattern=skipped_pattern,
+            environment=environment,
             declared_outputs=declared_outputs,
         )
         return execute_check(
@@ -376,14 +377,21 @@ class CheckReceiptTests(unittest.TestCase):
         self,
     ) -> None:
         """Observed process and runner bytes are separately sealed as evidence."""
+        private_environment_value = "persisted-environment-secret-marker"
         script = (
             "from pathlib import Path; import os; "
             "assert Path('src/calculation.py').is_file(); "
             "assert Path.cwd() != Path(os.environ['HOME']); "
+            "assert os.environ['TEST_CONTEXT_VALUE'] == "
+            f"{private_environment_value!r}; "
             "Path(os.environ['PEACH_TEST_OUTPUT'], 'result.txt').write_text('ok'); "
             "print('TESTS=2 passed')"
         )
-        receipt = self._check(script, declared_outputs=("result.txt",))
+        receipt = self._check(
+            script,
+            declared_outputs=("result.txt",),
+            environment=(("TEST_CONTEXT_VALUE", private_environment_value),),
+        )
 
         self.assertEqual(receipt.outcome, "passed")
         self.assertEqual(receipt.check_id, "fixture.check")
@@ -404,7 +412,43 @@ class CheckReceiptTests(unittest.TestCase):
             b"return code=0", self.artifacts.read(receipt.native_evidence_digest)
         )
         document = json.loads(self.artifacts.read(receipt.digest))
-        self.assertEqual(document["format"], "peach-check-receipt-2")
+        self.assertEqual(document["format"], "peach-check-receipt-3")
+        self.assertEqual(
+            document["execution_context_reference"],
+            receipt.execution_context_reference,
+        )
+        context = json.loads(self.artifacts.read(receipt.execution_context_reference))
+        context_bytes = self.artifacts.read(receipt.execution_context_reference)
+        self.assertEqual(context["format"], "peach-check-execution-context-2")
+        self.assertEqual(
+            context["resolved_command_digest"], receipt.executed_command_digest
+        )
+        self.assertNotIn(private_environment_value.encode(), context_bytes)
+        self.assertNotIn(b'"environment":', context_bytes)
+        self.assertNotIn(b'"requested_command":', context_bytes)
+        self.assertNotIn(b'"resolved_command":', context_bytes)
+        self.assertIn(
+            "TEST_CONTEXT_VALUE", context["identity_document"]["environment_keys"]
+        )
+        check = CheckDefinition(
+            check_id="fixture.check",
+            command=(sys.executable, "-c", script),
+            success_pattern=r"TESTS=[1-9][0-9]* passed",
+            skipped_pattern=r"SKIPPED=[1-9][0-9]*",
+            environment=(("TEST_CONTEXT_VALUE", private_environment_value),),
+            declared_outputs=("result.txt",),
+        )
+        self.assertEqual(
+            _validate_persisted_check_receipt(
+                self.artifacts,
+                receipt.digest,
+                check,
+                candidate_digest=self.seal.digest,
+                evaluation_id="evaluation-1",
+                attempt_id="attempt-1",
+            ).execution_context_reference,
+            receipt.execution_context_reference,
+        )
         self.assertEqual(
             document["attempt_marker_digest"], receipt.attempt_marker_digest
         )
@@ -422,9 +466,7 @@ class CheckReceiptTests(unittest.TestCase):
         manifest = json.loads(self.artifacts.read(receipt.output_manifest_digest))
         self.assertEqual(manifest["format"], "peach-check-outputs-1")
         self.assertEqual(manifest["files"][0]["path"], "result.txt")
-        self.assertEqual(
-            self.artifacts.read(manifest["files"][0]["digest"]), b"ok"
-        )
+        self.assertEqual(self.artifacts.read(manifest["files"][0]["digest"]), b"ok")
 
         request = self.supervisor.requests[0]
         self.assertNotEqual(request.candidate_view, self.workspace.identity.root.path)
@@ -442,9 +484,7 @@ class CheckReceiptTests(unittest.TestCase):
             "print('TESTS=1 passed'); print('SKIPPED=1')",
             attempt_id="attempt-skipped",
         )
-        no_op = self._check(
-            "print('Ran 0 tests')", attempt_id="attempt-noop"
-        )
+        no_op = self._check("print('Ran 0 tests')", attempt_id="attempt-noop")
         no_evidence = self._check(
             "print('finished without a test count')",
             attempt_id="attempt-unrecognized",
@@ -778,9 +818,7 @@ class CheckReceiptTests(unittest.TestCase):
             policy,
             malformed_supervisor,
         )
-        malformed_document = json.loads(
-            self.artifacts.read(malformed_receipt.digest)
-        )
+        malformed_document = json.loads(self.artifacts.read(malformed_receipt.digest))
         self.assertFalse(malformed_receipt.product_qualified)
         self.assertEqual(malformed_receipt.outcome, "uncertain")
         self.assertIsNone(malformed_receipt.process_group_id)
@@ -926,7 +964,6 @@ class CheckReceiptTests(unittest.TestCase):
         self.assertIsNone(receipt.output_manifest_digest)
         self.assertIsNotNone(receipt.reconciliation_path)
 
-
     def test_cleanup_failure_is_recorded_uncertain_before_receipt(self) -> None:
         """A cleanup error cannot leave a published passing receipt."""
         with patch("peach.checks.shutil.rmtree", side_effect=OSError("blocked")):
@@ -944,6 +981,7 @@ class CheckReceiptTests(unittest.TestCase):
 
     def test_attempt_reservation_is_atomic(self) -> None:
         """Only one worker can reserve one attempt marker under the store lock."""
+
         def reserve() -> str | None:
             try:
                 return _reserve_attempt(self.artifacts, "atomic-attempt")
