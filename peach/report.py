@@ -82,6 +82,33 @@ if TYPE_CHECKING:
 
 
 _DIGEST_RE = re.compile(r"[0-9a-f]{64}\Z")
+_ATTEMPT_EVENT_ROLES = {
+    "coder_attempt_started": "coder",
+    "self_review_clear": "self-review",
+    "self_review_findings": "self-review",
+    "checks_passed": "checks",
+    "checks_failed": "checks",
+    "review_recorded": "reviewer",
+    "dispute_review_recorded": "dispute-review",
+    "handover_confirmed": "handover",
+    "plan_final_checks_passed": "plan-final-check",
+    "plan_final_checks_failed": "plan-final-check",
+}
+_STEP_RUN_REQUEST_FIELDS = {
+    "run_id",
+    "step_id",
+    "plan_digest",
+    "execution_revision",
+    "check_contract_digest",
+    "workspace_identity_digest",
+    "implementation_prompt",
+    "reviewer_prompt",
+    "coder_scope",
+    "next_step_id",
+    "handover_scope",
+    "max_fix_attempts",
+    "max_review_attempts",
+}
 _REPORT_FORMAT = "peach-final-workflow-report-1"
 _CHECK_ATTEMPT_FORMAT = "peach-final-check-attempt-2"
 _SELF_REVIEW_HANDBACK_FORMAT = "peach-self-review-handback-1"
@@ -141,6 +168,71 @@ _CHECK_ATTEMPT_FIELDS = {
 
 class FinalReportError(ValueError):
     """A final workflow report is missing, malformed, or inconsistent."""
+
+
+def _register_attempt_role(
+    attempt_roles: dict[str, str],
+    attempt_id: str | None,
+    role: str,
+    *,
+    error_type: type[Exception],
+) -> None:
+    """Register one logical command attempt and reject identity collisions.
+
+    Related lifecycle events such as a coder handback are not registered
+    separately because they repeat the ID of the corresponding start event.
+    Callers register one claim per logical command and use the same registry
+    for audit events and retained receipt attempts.
+    """
+    if not isinstance(attempt_id, str) or not attempt_id.strip():
+        raise error_type(f"The {role} attempt has no valid identity")
+    previous_role = attempt_roles.get(attempt_id)
+    if previous_role is not None:
+        if previous_role != role:
+            raise error_type(
+                "A run attempt ID is reused across roles; distinct roles cannot "
+                "reuse one attempt identity"
+            )
+        if role == "self-review":
+            raise error_type(
+                "Accepted self-review attempt reuses the self-review attempt ID"
+            )
+        raise error_type(f"A {role} attempt ID is reused within the run")
+    attempt_roles[attempt_id] = role
+
+
+def _event_attempt_roles(
+    events: tuple[AuditEvent, ...],
+    *,
+    error_type: type[Exception] = FinalReportError,
+) -> dict[str, str]:
+    """Build the typed registry for logical attempts found in audit history.
+
+    Lifecycle events that merely reference an existing attempt (handbacks,
+    coder dispute submissions, and saved repair contexts) are intentionally
+    omitted. Their source validators bind them to the unique start or command
+    event that owns that attempt ID. A missing ID is left to the boundary
+    validator: incomplete recovery history may contain an unaccepted legacy
+    event without an ID, while accepted and completed transitions require one.
+    Legacy ready-stage checkpoints can also retain short self-review and check
+    events that are superseded by fresh gates after recovery. Those events do
+    not establish command ownership; accepted gates require full records.
+    """
+    attempt_roles: dict[str, str] = {}
+    for event in events:
+        role = _ATTEMPT_EVENT_ROLES.get(event.event_type)
+        if (event.event_type == "self_review_clear" and len(event.evidence) != 3) or (
+            event.event_type == "checks_passed" and len(event.evidence) < 5
+        ):
+            continue
+        if role is not None and event.attempt_id is not None:
+            _register_attempt_role(
+                attempt_roles,
+                event.attempt_id,
+                role,
+                error_type=error_type,
+            )
+    return attempt_roles
 
 
 class FinalReportReplayError(FinalReportError):
@@ -1183,12 +1275,14 @@ def _validate_report_acceptance_history(
         raise FinalReportError(
             "Final report accepted history is inconsistent"
         ) from error
+    attempt_roles = _event_attempt_roles(events)
     lifecycles = _validate_accepted_step_lifecycles(
         artifacts,
         events,
         confirmed,
         accepted_tuple,
         runner_id=start_events[0].actor,
+        attempt_roles=attempt_roles,
     )
     audit_attempt_ids = tuple(
         event.attempt_id for event in events if event.attempt_id is not None
@@ -1213,7 +1307,7 @@ def _validate_report_acceptance_history(
                 raise DecisionError(
                     "Accepted decision has no cumulative-check attestation"
                 )
-            validate_persisted_cumulative_checks(
+            cumulative = validate_persisted_cumulative_checks(
                 artifacts,
                 binding,
                 confirmed,
@@ -1228,6 +1322,13 @@ def _validate_report_acceptance_history(
                 ].check_evidence_references,
                 audit_attempt_ids=audit_attempt_ids,
             )
+            for attempt_id in cumulative["attempt_ids"]:
+                _register_attempt_role(
+                    attempt_roles,
+                    attempt_id,
+                    "cumulative-check-receipt",
+                    error_type=FinalReportError,
+                )
         except (
             AcceptanceBlockedError,
             DecisionError,
@@ -1274,6 +1375,13 @@ def _validate_report_acceptance_history(
             ),
             audit_attempt_ids=audit_attempt_ids,
         )
+        for attempt_id in cumulative["attempt_ids"]:
+            _register_attempt_role(
+                attempt_roles,
+                attempt_id,
+                "cumulative-check-receipt",
+                error_type=FinalReportError,
+            )
     except FinalReportError:
         raise
     except (
@@ -2229,6 +2337,7 @@ def _validate_accepted_step_lifecycles(
     ],
     *,
     runner_id: str,
+    attempt_roles: dict[str, str] | None = None,
 ) -> dict[str, _AcceptedStepLifecycle]:
     """Require each accepted step's coder lifecycle and inter-step handover.
 
@@ -2240,10 +2349,11 @@ def _validate_accepted_step_lifecycles(
     items = confirmed.mapping.dispatchable_items
     if len(items) != len(accepted_results) or not items:
         raise FinalReportError("Accepted lifecycle does not close the plan")
+    if attempt_roles is None:
+        attempt_roles = _event_attempt_roles(events)
 
     lifecycles: dict[str, _AcceptedStepLifecycle] = {}
     handled_handovers: set[int] = set()
-    accepted_attempts: dict[str, str] = {}
     accepted_coder_sessions: set[str] = set()
     accepted_reviewer_sessions: set[str] = set()
     previous_handover_index = 0
@@ -2309,12 +2419,10 @@ def _validate_accepted_step_lifecycles(
             ("reviewer", lifecycle.reviewer_attempt_id),
         ):
             _require_text(attempt_id, f"accepted {role} attempt")
-            previous_role = accepted_attempts.get(attempt_id)
-            if previous_role is not None:
+            if attempt_roles.get(attempt_id) != role:
                 raise FinalReportError(
-                    f"Accepted {role} attempt reuses the {previous_role} attempt ID"
+                    f"Accepted {role} attempt is missing its unique role owner"
                 )
-            accepted_attempts[attempt_id] = role
         reviewer_session_id = review.envelope.binding.reviewer_session_id
         _require_text(reviewer_session_id, "accepted reviewer session")
         if (
@@ -2329,14 +2437,38 @@ def _validate_accepted_step_lifecycles(
         if index == len(items) - 1:
             continue
 
-        handover_index = accepted_index + 1
-        if (
-            handover_index >= len(events)
-            or events[handover_index].event_type != "handover_confirmed"
-        ):
-            raise FinalReportError("Accepted non-final step has no immediate handover")
         next_item = items[index + 1]
         next_accept_index = accepted_results[index + 1][2].event.version - 1
+        next_handbacks_before_acceptance = [
+            event
+            for event in events[accepted_index + 1 : next_accept_index]
+            if event.event_type == "coder_handback"
+            and _event_step_id(event) == next_item.id
+        ]
+        if not next_handbacks_before_acceptance:
+            raise FinalReportError("Handover has no retained next-step coder handback")
+        _next_session_id, expected_recipient_scope, _candidate, _preflight = (
+            _load_coder_session_binding(artifacts, next_handbacks_before_acceptance[0])
+        )
+        try:
+            policy = _evaluation_policy(artifacts, events[evaluation_index])
+        except DecisionError as error:
+            raise FinalReportError("Accepted recovery policy is unavailable") from error
+        handover_index = _handover_event_after_acceptance(
+            artifacts,
+            events,
+            accepted_event,
+            binding,
+            runner_id=runner_id,
+            coder_attempt_id=lifecycle.coder_attempt_id,
+            coder_session_id=lifecycle.coder_session_id,
+            coder_scope=lifecycle.coder_scope,
+            policy=policy,
+            next_step_id=next_item.id,
+            recipient_scope=expected_recipient_scope,
+        )
+        if handover_index is None:
+            raise FinalReportError("Accepted non-final step has no handover")
         next_handbacks = [
             event
             for event in events[handover_index + 1 : next_accept_index]
@@ -2347,6 +2479,17 @@ def _validate_accepted_step_lifecycles(
             raise FinalReportError("Handover has no retained next-step coder handback")
         _next_session_id, next_scope, _candidate, _preflight = (
             _load_coder_session_binding(artifacts, next_handbacks[0])
+        )
+        if (
+            next_handbacks[0] != next_handbacks_before_acceptance[0]
+            or next_scope != expected_recipient_scope
+        ):
+            raise FinalReportError(
+                "Handover recipient differs from the accepted next-step session"
+            )
+        recovered_handover = any(
+            event.event_type == "run_resumed" and event.stage == "step_accepted"
+            for event in events[accepted_index + 1 : handover_index]
         )
         _validate_handover_event(
             artifacts,
@@ -2359,12 +2502,12 @@ def _validate_accepted_step_lifecycles(
             next_step_id=next_item.id,
             recipient_scope=next_scope,
             runner_id=runner_id,
+            require_attempt_record=recovered_handover,
         )
         handover_attempt_id = events[handover_index].attempt_id
         _require_text(handover_attempt_id, "accepted handover attempt")
-        if handover_attempt_id in accepted_attempts:
-            raise FinalReportError("Accepted handover attempt ID is reused")
-        accepted_attempts[handover_attempt_id] = "handover"
+        if attempt_roles.get(handover_attempt_id) != "handover":
+            raise FinalReportError("Accepted handover has no unique role owner")
         handled_handovers.add(handover_index)
         previous_handover_index = handover_index
 
@@ -2378,6 +2521,392 @@ def _validate_accepted_step_lifecycles(
     return lifecycles
 
 
+def _handover_event_after_acceptance(
+    artifacts: ArtifactStore,
+    events: tuple[AuditEvent, ...],
+    accepted_event: AuditEvent,
+    binding: EvaluationBinding,
+    *,
+    runner_id: str,
+    coder_attempt_id: str,
+    coder_session_id: str,
+    coder_scope: SessionScope,
+    policy: AcceptancePolicy,
+    next_step_id: str,
+    recipient_scope: SessionScope,
+    allow_pending: bool = False,
+) -> int | None:
+    """Find one handover after only valid accepted-stage recovery events.
+
+    A failed handover may be retried after a durable, authorized recovery.
+    Those attempts add held and active ``run_resumed`` events between step
+    acceptance and the eventual handover confirmation. Keep that narrow
+    lifecycle sequence replayable while rejecting unrelated post-acceptance
+    work or a retry that changes the accepted coder session.
+
+    ``None`` is returned only for a structurally valid incomplete handover
+    when ``allow_pending`` is true. Completion reports always require the
+    eventual handover.
+    """
+    try:
+        accepted_index = events.index(accepted_event)
+    except ValueError as error:
+        raise FinalReportError("Accepted event is absent from run history") from error
+
+    held_stages = {
+        "paused",
+        "waiting",
+        "waiting_for_owner",
+        "blocked",
+        "stopped",
+        "failed",
+        "resumable",
+    }
+    pending_checkpoint: str | None = None
+    expected_handover_attempt_id: str | None = None
+    saw_recovery = False
+    last_was_active_resume = False
+
+    for index in range(accepted_index + 1, len(events)):
+        event = events[index]
+        if event.event_type == "handover_confirmed":
+            if saw_recovery and not last_was_active_resume:
+                raise FinalReportError(
+                    "Accepted handover follows an unreconciled checkpoint"
+                )
+            if saw_recovery and (
+                expected_handover_attempt_id is None
+                or event.attempt_id != expected_handover_attempt_id
+            ):
+                raise FinalReportError(
+                    "Recovered handover attempt differs from its checkpoint"
+                )
+            return index
+        if event.event_type != "run_resumed" and not saw_recovery:
+            raise FinalReportError("Accepted non-final step has no immediate handover")
+        if (
+            event.run_id != binding.run_id
+            or event.actor != runner_id
+            or event.event_type != "run_resumed"
+        ):
+            raise FinalReportError(
+                "Accepted handover recovery contains an unrelated event"
+            )
+
+        if event.stage in held_stages:
+            if not event.evidence:
+                raise FinalReportError("Handover recovery checkpoint is missing")
+            checkpoint_reference = _require_digest(
+                event.evidence[0], "handover recovery checkpoint"
+            )
+            checkpoint = _read_handover_recovery_checkpoint(
+                artifacts,
+                checkpoint_reference,
+            )
+            references = checkpoint["evidence_references"]
+            if (
+                checkpoint["run_id"] != binding.run_id
+                or checkpoint["step_id"] != binding.step_id
+                or checkpoint["active_stage"] != "step_accepted"
+                or checkpoint["candidate_digest"] != binding.candidate_digest
+                or checkpoint["coder_attempt_id"] != coder_attempt_id
+                or checkpoint["coder_session_id"] != coder_session_id
+                or checkpoint["coder_scope"] != asdict(coder_scope)
+                or checkpoint["plan_digest"] != binding.plan_digest
+                or checkpoint["execution_revision"] != binding.execution_revision
+                or checkpoint["check_contract_digest"] != binding.check_contract_digest
+                or checkpoint["workspace_identity_digest"]
+                != binding.workspace_identity_digest
+                or checkpoint["handover_scope"] != asdict(recipient_scope)
+                or checkpoint["next_step_id"] != next_step_id
+                or not isinstance(checkpoint["attempt_id"], str)
+                or not checkpoint["attempt_id"].strip()
+                or not set(accepted_event.evidence).issubset(references)
+                or tuple(event.evidence) != (checkpoint_reference, *references)
+            ):
+                raise FinalReportError(
+                    "Handover recovery checkpoint differs from its acceptance"
+                )
+            pending_checkpoint = checkpoint_reference
+            expected_handover_attempt_id = checkpoint["attempt_id"]
+            saw_recovery = True
+            last_was_active_resume = False
+            continue
+
+        if event.stage != "step_accepted" or pending_checkpoint is None:
+            raise FinalReportError(
+                "Handover active resume has no matching held checkpoint"
+            )
+        if (
+            len(event.evidence) < 3
+            or event.evidence[0] != pending_checkpoint
+            or len(event.evidence) != len(set(event.evidence))
+        ):
+            raise FinalReportError(
+                "Handover active resume differs from its held checkpoint"
+            )
+        decision = _read_canonical_event_record(
+            artifacts,
+            event.evidence[1],
+            label="Handover recovery decision",
+            expected_format="peach-runner-recovery-decision-1",
+            expected_fields={
+                "format",
+                "checkpoint_digest",
+                "request_digest",
+                "action",
+                "actor",
+                "rationale",
+                "authority_id",
+                "attestation_reference",
+                "evidence_references",
+            },
+        )
+        attestation_reference = decision["attestation_reference"]
+        recovery_references = decision["evidence_references"]
+        if (
+            decision["checkpoint_digest"] != pending_checkpoint
+            or decision["action"] != "retry"
+            or not isinstance(decision["request_digest"], str)
+            or _DIGEST_RE.fullmatch(decision["request_digest"]) is None
+            or not isinstance(decision["actor"], str)
+            or not decision["actor"].strip()
+            or not isinstance(decision["authority_id"], str)
+            or not decision["authority_id"].strip()
+            or not isinstance(decision["rationale"], str)
+            or not decision["rationale"].strip()
+            or not isinstance(attestation_reference, str)
+            or _DIGEST_RE.fullmatch(attestation_reference) is None
+            or not isinstance(recovery_references, list)
+            or any(
+                not isinstance(reference, str)
+                or _DIGEST_RE.fullmatch(reference) is None
+                for reference in recovery_references
+            )
+            or len(recovery_references) != len(set(recovery_references))
+            or event.evidence[2] != attestation_reference
+            or tuple(event.evidence[3:]) != tuple(recovery_references)
+        ):
+            raise FinalReportError("Handover recovery decision is inconsistent")
+        for reference in (attestation_reference, *recovery_references):
+            try:
+                artifacts.verify(reference)
+            except (OSError, RuntimeError, TypeError, ValueError) as error:
+                raise FinalReportError(
+                    "Handover recovery evidence is unavailable"
+                ) from error
+        _validate_handover_recovery_attestation(
+            artifacts,
+            attestation_reference,
+            decision,
+            checkpoint,
+            checkpoint_reference=pending_checkpoint,
+            binding=binding,
+            policy=policy,
+            next_step_id=next_step_id,
+            recipient_scope=recipient_scope,
+        )
+        pending_checkpoint = None
+        last_was_active_resume = True
+
+    if allow_pending:
+        return None
+    raise FinalReportError("Accepted non-final step has no immediate handover")
+
+
+def _read_handover_recovery_checkpoint(
+    artifacts: ArtifactStore,
+    reference: str,
+) -> dict[str, object]:
+    """Read a canonical current or safely upgradeable legacy checkpoint."""
+    current_fields = {
+        "format",
+        "run_id",
+        "step_id",
+        "active_stage",
+        "command_id",
+        "attempt_id",
+        "coder_attempt_id",
+        "coder_session_id",
+        "reviewer_session_id",
+        "candidate_digest",
+        "finding_ids",
+        "evidence_references",
+        "reason",
+        "created_at",
+        "repair_context",
+        "repair_context_reference",
+        "failure_category",
+        "failure_type",
+        "failure_code",
+        "provider_status",
+        "output_state",
+        "failure_evidence_reference",
+        "plan_digest",
+        "execution_revision",
+        "check_contract_digest",
+        "workspace_identity_digest",
+        "coder_scope",
+        "handover_scope",
+        "next_step_id",
+    }
+    previous_fields = current_fields - {"next_step_id"}
+    older_fields = previous_fields - {"handover_scope"}
+    try:
+        checkpoint = _read_canonical_event_record(
+            artifacts,
+            reference,
+            label="Handover recovery checkpoint",
+            expected_format="peach-runner-checkpoint-5",
+            expected_fields=current_fields,
+        )
+    except FinalReportError as current_error:
+        try:
+            checkpoint = _read_canonical_event_record(
+                artifacts,
+                reference,
+                label="Handover recovery checkpoint",
+                expected_format="peach-runner-checkpoint-4",
+                expected_fields=previous_fields,
+            )
+            checkpoint["next_step_id"] = None
+        except FinalReportError:
+            try:
+                checkpoint = _read_canonical_event_record(
+                    artifacts,
+                    reference,
+                    label="Handover recovery checkpoint",
+                    expected_format="peach-runner-checkpoint-3",
+                    expected_fields=older_fields,
+                )
+            except FinalReportError:
+                raise current_error
+            checkpoint["handover_scope"] = None
+            checkpoint["next_step_id"] = None
+    references = checkpoint.get("evidence_references")
+    if (
+        not isinstance(references, list)
+        or any(
+            not isinstance(value, str) or _DIGEST_RE.fullmatch(value) is None
+            for value in references
+        )
+        or len(references) != len(set(references))
+    ):
+        raise FinalReportError("Handover checkpoint evidence is malformed")
+    return checkpoint
+
+
+def _validate_handover_recovery_attestation(
+    artifacts: ArtifactStore,
+    reference: str,
+    decision: dict[str, object],
+    checkpoint: dict[str, object],
+    *,
+    checkpoint_reference: str,
+    binding: EvaluationBinding,
+    policy: AcceptancePolicy,
+    next_step_id: str,
+    recipient_scope: SessionScope,
+) -> None:
+    """Bind persisted recovery-authority claims to the exact accepted retry."""
+    attestation = _read_canonical_event_record(
+        artifacts,
+        reference,
+        label="Handover recovery attestation",
+        expected_format="peach-runner-recovery-attestation-1",
+        expected_fields={
+            "format",
+            "policy_digest",
+            "authority_id",
+            "run_id",
+            "step_id",
+            "request",
+            "action",
+            "actor",
+            "checkpoint_digest",
+            "checkpoint",
+            "rationale",
+            "evidence_references",
+        },
+    )
+    request = attestation["request"]
+    decision_references = decision["evidence_references"]
+    if not isinstance(request, dict) or set(request) != _STEP_RUN_REQUEST_FIELDS:
+        raise FinalReportError("Handover recovery request attestation is malformed")
+    for field in (
+        "run_id",
+        "step_id",
+        "execution_revision",
+        "implementation_prompt",
+        "reviewer_prompt",
+    ):
+        _require_text(request[field], f"recovery request {field}")
+    for field in (
+        "plan_digest",
+        "check_contract_digest",
+        "workspace_identity_digest",
+    ):
+        _require_digest(request[field], f"recovery request {field}")
+    for field in ("max_fix_attempts", "max_review_attempts"):
+        value = request[field]
+        if type(value) is not int or not 1 <= value <= 100:
+            raise FinalReportError(f"Recovery request {field} is invalid")
+    request_coder_scope = _decode_session_scope(
+        request["coder_scope"], "Recovery request coder"
+    )
+    request_recipient_scope = _decode_session_scope(
+        request["handover_scope"], "Recovery request handover"
+    )
+    if (
+        not isinstance(request["next_step_id"], str)
+        or not request["next_step_id"].strip()
+        or request_coder_scope
+        != _decode_session_scope(
+            checkpoint["coder_scope"], "Handover recovery checkpoint coder"
+        )
+        or request_recipient_scope != recipient_scope
+        or request["next_step_id"] != next_step_id
+    ):
+        raise FinalReportError(
+            "Handover recovery request differs from the accepted next step"
+        )
+    request_digest = hashlib.sha256(_canonical_json(request)).hexdigest()
+    if (
+        attestation["policy_digest"] != binding.policy_digest
+        or attestation["policy_digest"] != policy.digest
+        or not isinstance(attestation["authority_id"], str)
+        or not attestation["authority_id"].strip()
+        or attestation["authority_id"] != decision["authority_id"]
+        or attestation["authority_id"] != policy.human_authority_id
+        or attestation["run_id"] != binding.run_id
+        or attestation["step_id"] != binding.step_id
+        or request_digest != decision["request_digest"]
+        or request.get("run_id") != checkpoint["run_id"]
+        or request.get("step_id") != checkpoint["step_id"]
+        or request.get("plan_digest") != checkpoint["plan_digest"]
+        or request.get("execution_revision") != checkpoint["execution_revision"]
+        or request.get("check_contract_digest") != checkpoint["check_contract_digest"]
+        or request.get("workspace_identity_digest")
+        != checkpoint["workspace_identity_digest"]
+        or request.get("coder_scope") != checkpoint["coder_scope"]
+        or request.get("handover_scope") != checkpoint["handover_scope"]
+        or request.get("next_step_id") != checkpoint["next_step_id"]
+        or attestation["action"] != decision["action"]
+        or attestation["action"] != "retry"
+        or attestation["actor"] != decision["actor"]
+        or attestation["actor"] != policy.owner_id
+        or attestation["rationale"] != decision["rationale"]
+        or not isinstance(attestation["rationale"], str)
+        or not attestation["rationale"].strip()
+        or attestation["checkpoint_digest"] != checkpoint_reference
+        or attestation["checkpoint"] != checkpoint
+        or attestation["evidence_references"] != decision_references
+    ):
+        raise FinalReportError(
+            "Handover recovery attestation differs from its exact request"
+        )
+
+
 def _validate_accepted_step_coder_lifecycle(
     artifacts: ArtifactStore,
     events: tuple[AuditEvent, ...],
@@ -2386,9 +2915,17 @@ def _validate_accepted_step_coder_lifecycle(
     evaluation_index: int,
     review_index: int,
     binding: EvaluationBinding,
-    review: VerifiedReview,
+    review: VerifiedReview | ReviewEnvelope,
 ) -> _AcceptedStepLifecycle:
     """Bind accepted evaluation to a real handback, self-review, and test."""
+    _validate_coder_repair_history(
+        artifacts,
+        events,
+        start_index=start_index,
+        evaluation_index=evaluation_index,
+        binding=binding,
+    )
+    review_envelope = review.envelope if isinstance(review, VerifiedReview) else review
     matching_handbacks: list[tuple[AuditEvent, str, SessionScope]] = []
     for event in events[start_index:evaluation_index]:
         if (
@@ -2401,7 +2938,7 @@ def _validate_accepted_step_coder_lifecycle(
         )
         if (
             candidate == binding.candidate_digest
-            and session_id == review.envelope.binding.coder_session_id
+            and session_id == review_envelope.binding.coder_session_id
             and scope.workspace_identity == binding.workspace_identity_digest
         ):
             matching_handbacks.append((event, session_id, scope))
@@ -2597,8 +3134,209 @@ def _validate_accepted_step_coder_lifecycle(
         self_review_attempt_id=self_review_event.attempt_id,
         checks_attempt_id=checks_event.attempt_id,
         check_evidence_references=tuple(check_evidence),
-        reviewer_attempt_id=review.envelope.binding.attempt_id,
+        reviewer_attempt_id=review_envelope.binding.attempt_id,
     )
+
+
+def _validate_coder_repair_history(
+    artifacts: ArtifactStore,
+    events: tuple[AuditEvent, ...],
+    *,
+    start_index: int,
+    evaluation_index: int,
+    binding: EvaluationBinding,
+) -> None:
+    """Validate every repair handback and its preceding feedback records.
+
+    Accepted-step replay must account for failed self-review, check, and
+    owner-rejection paths that occurred before the final accepted evaluation.
+    The first handback in a step uses implementation preflight; after any
+    repair trigger, later handbacks must use fix preflight.
+    """
+    attempt_starts: dict[str, AuditEvent] = {}
+    handbacks: dict[str, AuditEvent] = {}
+    fix_required = False
+    repair_context_reference: str | None = None
+    pending_source: AuditEvent | None = None
+    pending_unconsumed = False
+    pending_context: dict[str, object] | None = None
+    for index in range(start_index, evaluation_index):
+        event = events[index]
+        if _event_step_id(event) != binding.step_id:
+            continue
+        if event.event_type == "coder_attempt_started":
+            if event.attempt_id is None:
+                raise FinalReportError("Coder attempt start has no identity")
+            _require_text(event.attempt_id, "coder attempt start")
+            if fix_required and (
+                repair_context_reference is None
+                or event.evidence.count(repair_context_reference) != 1
+                or pending_source is None
+                or event.evidence.count(pending_source.evidence[0]) != 1
+            ):
+                raise FinalReportError(
+                    "Repair attempt start does not retain its triggering context"
+                )
+            if event.attempt_id in attempt_starts:
+                raise FinalReportError("Coder attempt start identity is reused")
+            attempt_starts[event.attempt_id] = event
+            pending_unconsumed = False
+            continue
+
+        if event.event_type == "coder_handback":
+            if event.attempt_id is None:
+                raise FinalReportError("Coder handback has no attempt identity")
+            attempt_start = attempt_starts.get(event.attempt_id)
+            if attempt_start is None or attempt_start.version >= event.version:
+                raise FinalReportError(
+                    "Coder handback has no preceding unique attempt start"
+                )
+            if event.attempt_id in handbacks:
+                raise FinalReportError("Coder handback attempt identity is reused")
+            _load_coder_session_binding(artifacts, event)
+            binding_record = _read_canonical_event_record(
+                artifacts,
+                event.evidence[2],
+                label="Coder session binding",
+                expected_format="peach-coder-session-binding-2",
+                expected_fields={
+                    "format",
+                    "run_id",
+                    "step_id",
+                    "attempt_id",
+                    "candidate_digest",
+                    "handback_evidence_reference",
+                    "session_preflight_reference",
+                    "session_preflight_phase",
+                    "native_session_id",
+                    "scope",
+                },
+            )
+            expected_phase = "fix" if fix_required else "implementation"
+            if binding_record["session_preflight_phase"] != expected_phase:
+                raise FinalReportError(
+                    "Coder session phase differs from the step repair sequence"
+                )
+            handbacks[event.attempt_id] = event
+            continue
+
+        if event.event_type in {
+            "self_review_findings",
+            "checks_failed",
+            "repair_context_saved",
+        }:
+            source, context = _validate_repair_context_event(
+                artifacts,
+                event,
+                events[:index],
+                binding=binding,
+                handbacks=handbacks,
+            )
+            if pending_context is not None and (
+                repair_context_reference not in event.evidence[:-1]
+                or not set(pending_context["finding_ids"]).issubset(
+                    context["finding_ids"]
+                )
+                or not set(pending_context["repair_context"]).issubset(
+                    context["repair_context"]
+                )
+                or (pending_unconsumed and source != pending_source)
+            ):
+                raise FinalReportError(
+                    "Successive repair contexts do not retain their prior trigger"
+                )
+            pending_source = source
+            pending_context = context
+            pending_unconsumed = True
+            repair_context_reference = event.evidence[-1]
+            fix_required = True
+        elif event.event_type == "step_rejected":
+            fix_required = True
+            # A rejection requires a new context before repair, while its
+            # preceding obligations must remain linked into that context.
+            pending_source = None
+            pending_unconsumed = False
+
+
+def _validate_repair_context_event(
+    artifacts: ArtifactStore,
+    event: AuditEvent,
+    prior_events: tuple[AuditEvent, ...],
+    *,
+    binding: EvaluationBinding,
+    handbacks: dict[str, AuditEvent],
+) -> tuple[AuditEvent, dict[str, object]]:
+    """Return the validated source handback and canonical repair context."""
+    if not event.evidence:
+        raise FinalReportError("Repair-stage event has no retained context")
+    context_reference = event.evidence[-1]
+    repair_context = _read_repair_context_record(artifacts, context_reference)
+    coder_attempt_id = repair_context["coder_attempt_id"]
+    _require_text(coder_attempt_id, "repair coder attempt")
+    source_events = [
+        prior
+        for prior in prior_events
+        if prior.event_type == "coder_handback"
+        and prior.attempt_id == coder_attempt_id
+        and _event_step_id(prior) == binding.step_id
+    ]
+    source_event = handbacks.get(coder_attempt_id)
+    if (
+        len(source_events) != 1
+        or source_event is None
+        or source_events[0] != source_event
+        or len(source_event.evidence) != 3
+    ):
+        raise FinalReportError("Repair context has no unique prior coder handback")
+    coder_session_id, _scope, candidate_digest, _preflight = (
+        _load_coder_session_binding(artifacts, source_event)
+    )
+    finding_ids = repair_context["finding_ids"]
+    repair_items = repair_context["repair_context"]
+    evidence_references = repair_context["evidence_references"]
+    if (
+        repair_context["run_id"] != binding.run_id
+        or repair_context["step_id"] != binding.step_id
+        or repair_context["trigger"] != event.event_type
+        or not isinstance(event.attempt_id, str)
+        or not event.attempt_id.strip()
+        or repair_context["trigger_attempt_id"] != event.attempt_id
+        or repair_context["coder_session_id"] != coder_session_id
+        or repair_context["candidate_digest"] != candidate_digest
+        or repair_context["coder_binding_reference"] != source_event.evidence[2]
+        or not isinstance(finding_ids, list)
+        or len(finding_ids) > 256
+        or any(not isinstance(value, str) or not value.strip() for value in finding_ids)
+        or len(finding_ids) != len(set(finding_ids))
+        or not isinstance(repair_items, list)
+        or len(repair_items) > 256
+        or any(
+            not isinstance(value, str) or not value.strip() for value in repair_items
+        )
+        or not isinstance(evidence_references, list)
+        or any(
+            not isinstance(reference, str) or _DIGEST_RE.fullmatch(reference) is None
+            for reference in evidence_references
+        )
+        or len(evidence_references) != len(set(evidence_references))
+        or tuple(evidence_references) != event.evidence[:-1]
+    ):
+        raise FinalReportError("Repair context differs from its event or handback")
+    if (event.event_type == "self_review_findings" and not finding_ids) or (
+        event.event_type == "checks_failed"
+        and "required-checks-failed" not in finding_ids
+    ):
+        raise FinalReportError("Repair context omits its triggering finding")
+    if event.event_type == "repair_context_saved" and (
+        event.attempt_id != source_event.attempt_id
+    ):
+        raise FinalReportError("Saved repair context names another coder attempt")
+    for reference in evidence_references:
+        try:
+            artifacts.verify(reference)
+        except (OSError, RuntimeError, TypeError, ValueError) as error:
+            raise FinalReportError("Repair context evidence is unavailable") from error
+    return source_event, repair_context
 
 
 def _load_coder_session_binding(
@@ -2762,6 +3500,33 @@ def _read_canonical_event_record(
     return document
 
 
+def _read_repair_context_record(
+    artifacts: ArtifactStore,
+    reference: str,
+) -> dict[str, object]:
+    """Read an exact repair context that binds its triggering attempt."""
+    return _read_canonical_event_record(
+        artifacts,
+        reference,
+        label="Repair context",
+        expected_format="peach-runner-repair-context-2",
+        expected_fields={
+            "format",
+            "run_id",
+            "step_id",
+            "coder_attempt_id",
+            "coder_session_id",
+            "candidate_digest",
+            "coder_binding_reference",
+            "trigger",
+            "trigger_attempt_id",
+            "finding_ids",
+            "repair_context",
+            "evidence_references",
+        },
+    )
+
+
 def _reject_duplicate_json_fields(
     pairs: list[tuple[str, object]],
 ) -> dict[str, object]:
@@ -2791,6 +3556,7 @@ def _validate_handover_event(
     next_step_id: str,
     recipient_scope: SessionScope,
     runner_id: str,
+    require_attempt_record: bool = False,
 ) -> None:
     """Verify one accepted-step packet, receipt, recipient, and next step."""
     if (
@@ -2799,7 +3565,11 @@ def _validate_handover_event(
         or handover_event.actor != runner_id
         or handover_event.stage != "step_accepted"
         or _event_step_id(handover_event) != binding.step_id
-        or len(handover_event.evidence) != 4
+        or (
+            len(handover_event.evidence) != 5
+            if require_attempt_record
+            else len(handover_event.evidence) not in {4, 5}
+        )
         or handover_event.evidence[2] != binding.candidate_digest
         or handover_event.attempt_id is None
     ):
@@ -2888,6 +3658,50 @@ def _validate_handover_event(
         or any(payload.get(name) != value for name, value in expected_payload.items())
     ):
         raise FinalReportError("Handover packet differs from its acceptance")
+    if len(handover_event.evidence) == 5:
+        attempt_record = _read_canonical_event_record(
+            artifacts,
+            handover_event.evidence[4],
+            label="Handover attempt record",
+            expected_format="peach-runner-handover-attempt-1",
+            expected_fields={
+                "format",
+                "run_id",
+                "step_id",
+                "attempt_id",
+                "plan_digest",
+                "execution_revision",
+                "workspace_identity_digest",
+                "decision_digest",
+                "candidate_digest",
+                "source_session_id",
+                "source_scope",
+                "recipient_scope",
+                "preflight_reference",
+                "packet_digest",
+                "receipt_digest",
+            },
+        )
+        if (
+            attempt_record["run_id"] != binding.run_id
+            or attempt_record["step_id"] != binding.step_id
+            or attempt_record["attempt_id"] != handover_event.attempt_id
+            or attempt_record["plan_digest"] != binding.plan_digest
+            or attempt_record["execution_revision"] != binding.execution_revision
+            or attempt_record["workspace_identity_digest"]
+            != binding.workspace_identity_digest
+            or attempt_record["decision_digest"] != accepted_event.evidence[0]
+            or attempt_record["candidate_digest"] != binding.candidate_digest
+            or attempt_record["source_session_id"] != source_session_id
+            or attempt_record["source_scope"] != asdict(source_scope)
+            or attempt_record["recipient_scope"] != asdict(recipient_scope)
+            or attempt_record["preflight_reference"] != handover_event.evidence[3]
+            or attempt_record["packet_digest"] != handover_event.evidence[0]
+            or attempt_record["receipt_digest"] != handover_event.evidence[1]
+        ):
+            raise FinalReportError(
+                "Handover attempt record differs from its commit event"
+            )
 
 
 def _validate_final_check_lineage(

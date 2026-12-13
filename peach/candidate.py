@@ -167,15 +167,11 @@ def _path_text(parent: str, name: str) -> str:
         )
     path = f"{parent}/{name}" if parent else name
     if "\\" in path or "\x00" in path:
-        raise CandidateBlockedFileError(
-            f"Workspace path is not portable: {path!r}"
-        )
+        raise CandidateBlockedFileError(f"Workspace path is not portable: {path!r}")
     try:
         path.encode("utf-8")
     except UnicodeEncodeError as error:
-        raise CandidateBlockedFileError(
-            "Workspace path is not valid UTF-8"
-        ) from error
+        raise CandidateBlockedFileError("Workspace path is not valid UTF-8") from error
     return path
 
 
@@ -183,9 +179,7 @@ def _read_file(directory_fd: int, name: str, path: str) -> _CapturedFile:
     """Read a stable, single-link regular file without following links."""
     before = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
     if not stat.S_ISREG(before.st_mode):
-        raise CandidateBlockedFileError(
-            f"Unsupported workspace file type at {path!r}"
-        )
+        raise CandidateBlockedFileError(f"Unsupported workspace file type at {path!r}")
     if before.st_nlink != 1:
         raise CandidateBlockedFileError(
             f"Hard-linked workspace files are unsupported: {path!r}"
@@ -204,21 +198,16 @@ def _read_file(directory_fd: int, name: str, path: str) -> _CapturedFile:
             or opened.st_nlink != 1
             or _stable_metadata(opened) != _stable_metadata(before)
         ):
-            raise CandidateError(
-                f"Workspace file changed while opening: {path!r}"
-            )
+            raise CandidateError(f"Workspace file changed while opening: {path!r}")
         chunks = []
         while chunk := os.read(descriptor, _CHUNK_SIZE):
             chunks.append(chunk)
         finished = os.fstat(descriptor)
         current = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
-        if (
-            _stable_metadata(finished) != _stable_metadata(opened)
-            or _stable_metadata(current) != _stable_metadata(before)
-        ):
-            raise CandidateError(
-                f"Workspace file changed while reading: {path!r}"
-            )
+        if _stable_metadata(finished) != _stable_metadata(opened) or _stable_metadata(
+            current
+        ) != _stable_metadata(before):
+            raise CandidateError(f"Workspace file changed while reading: {path!r}")
         return _CapturedFile(
             b"".join(chunks),
             bool(permissions & 0o111),
@@ -255,14 +244,8 @@ def _scan_directory(
                     )
                 continue
             if relative_directory and name == ".git":
-                raise CandidateBlockedFileError(
-                    "Nested Git metadata is unsupported"
-                )
-            path = (
-                f"{relative_directory}/{name}"
-                if relative_directory
-                else name
-            )
+                raise CandidateBlockedFileError("Nested Git metadata is unsupported")
+            path = f"{relative_directory}/{name}" if relative_directory else name
             if path not in scope_prefixes:
                 # Unselected entries are intentionally not opened or read.
                 if strict:
@@ -275,8 +258,7 @@ def _scan_directory(
             if path in included_paths:
                 if not stat.S_ISREG(metadata.st_mode):
                     raise CandidateBlockedFileError(
-                        "Authorized candidate input is not a regular file: "
-                        f"{path!r}"
+                        f"Authorized candidate input is not a regular file: {path!r}"
                     )
                 files[path] = _read_file(directory_fd, name, path)
             elif stat.S_ISDIR(metadata.st_mode):
@@ -285,8 +267,7 @@ def _scan_directory(
                     opened = os.fstat(child_fd)
                     if _stable_metadata(opened) != _stable_metadata(metadata):
                         raise CandidateError(
-                            "Workspace directory changed while opening: "
-                            f"{path!r}"
+                            f"Workspace directory changed while opening: {path!r}"
                         )
                     _scan_directory(
                         child_fd,
@@ -297,30 +278,23 @@ def _scan_directory(
                         strict=strict,
                     )
                     finished = os.fstat(child_fd)
-                    current = os.stat(
-                        name, dir_fd=directory_fd, follow_symlinks=False
-                    )
-                    if (
-                        _stable_metadata(finished) != _stable_metadata(opened)
-                        or _stable_metadata(current)
-                        != _stable_metadata(metadata)
-                    ):
+                    current = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+                    if _stable_metadata(finished) != _stable_metadata(
+                        opened
+                    ) or _stable_metadata(current) != _stable_metadata(metadata):
                         raise CandidateError(
-                            "Workspace directory changed while reading: "
-                            f"{path!r}"
+                            f"Workspace directory changed while reading: {path!r}"
                         )
                 finally:
                     os.close(child_fd)
             else:
                 raise CandidateBlockedFileError(
-                    "Authorized path is blocked by a non-directory: "
-                    f"{path!r}"
+                    f"Authorized path is blocked by a non-directory: {path!r}"
                 )
 
     if _stable_metadata(os.fstat(directory_fd)) != _stable_metadata(before):
         raise CandidateError(
-            "Workspace directory changed during capture: "
-            f"{relative_directory or '.'}"
+            f"Workspace directory changed during capture: {relative_directory or '.'}"
         )
 
 
@@ -329,9 +303,7 @@ def _scope_prefixes(included_paths: tuple[str, ...]) -> frozenset[str]:
     prefixes = set()
     for path in included_paths:
         parts = path.split("/")
-        prefixes.update(
-            "/".join(parts[:index]) for index in range(1, len(parts) + 1)
-        )
+        prefixes.update("/".join(parts[:index]) for index in range(1, len(parts) + 1))
     return frozenset(prefixes)
 
 
@@ -357,9 +329,7 @@ def _scan_workspace(
         )
         finished = os.fstat(descriptor)
         if _stable_metadata(finished) != _stable_metadata(opened):
-            raise CandidateError(
-                "Managed workspace root changed during capture"
-            )
+            raise CandidateError("Managed workspace root changed during capture")
         return files
     finally:
         os.close(descriptor)
@@ -387,13 +357,10 @@ def _index_snapshot(
             while chunk := os.read(descriptor, _CHUNK_SIZE):
                 chunks.append(chunk)
             finished = os.fstat(descriptor)
-            current = os.stat(
-                "index", dir_fd=directory_fd, follow_symlinks=False
-            )
-            if (
-                _stable_metadata(finished) != _stable_metadata(opened)
-                or _stable_metadata(current) != _stable_metadata(opened)
-            ):
+            current = os.stat("index", dir_fd=directory_fd, follow_symlinks=False)
+            if _stable_metadata(finished) != _stable_metadata(
+                opened
+            ) or _stable_metadata(current) != _stable_metadata(opened):
                 raise CandidateError("Managed Git index changed while reading")
             return (
                 hashlib.sha256(b"".join(chunks)).hexdigest(),
@@ -417,27 +384,19 @@ def _source_observation(
     """
     try:
         workspace.verify()
-        identity_before = WorktreeIdentity.inspect(
-            workspace.identity.root.path
-        )
+        identity_before = WorktreeIdentity.inspect(workspace.identity.root.path)
         if identity_before != workspace.identity:
             raise CandidateError("Managed workspace identity changed")
-        head_before, marker_before, workspace_before = _workspace_metadata(
-            workspace
-        )
+        head_before, marker_before, workspace_before = _workspace_metadata(workspace)
         policy_before = _policy_snapshot(workspace, included_paths)
         index = _index_snapshot(workspace)
         _check_candidate_scope(workspace, included_paths)
         policy_after = _policy_snapshot(workspace, included_paths)
         manifest = _scan_workspace(workspace, included_paths)
         _check_candidate_scope(workspace, included_paths)
-        head_after, marker_after, workspace_after = _workspace_metadata(
-            workspace
-        )
+        head_after, marker_after, workspace_after = _workspace_metadata(workspace)
         workspace.verify()
-        identity_after = WorktreeIdentity.inspect(
-            workspace.identity.root.path
-        )
+        identity_after = WorktreeIdentity.inspect(workspace.identity.root.path)
     except WorkspaceError as error:
         raise CandidateError(
             "Managed workspace changed during source observation"
@@ -484,9 +443,7 @@ def _workspace_metadata(
         finally:
             os.close(descriptor)
 
-    git_descriptor = os.open(
-        workspace.identity.git_dir.path, _DIRECTORY_FLAGS
-    )
+    git_descriptor = os.open(workspace.identity.git_dir.path, _DIRECTORY_FLAGS)
     try:
         head = _read_file(git_descriptor, "HEAD", "Git HEAD")
     finally:
@@ -515,21 +472,24 @@ def _policy_snapshot(
         while parent != Path("."):
             paths.add(root / parent / ".gitattributes")
             parent = parent.parent
-    for identity in (
-        workspace.identity.git_dir, workspace.identity.common_dir
-    ):
-        paths.update({
-            identity.path / "info" / "attributes",
-            identity.path / "config",
-            identity.path / "config.worktree",
-        })
+    for identity in (workspace.identity.git_dir, workspace.identity.common_dir):
+        paths.update(
+            {
+                identity.path / "info" / "attributes",
+                identity.path / "config",
+                identity.path / "config.worktree",
+            }
+        )
 
     observations: dict[str, object] = {}
     for path in sorted(paths):
         # Start at an admitted root and open each component without following
         # symlinks. Keep directory metadata for missing-policy detection.
-        roots = (workspace.identity.git_dir.path,
-                 workspace.identity.common_dir.path, root)
+        roots = (
+            workspace.identity.git_dir.path,
+            workspace.identity.common_dir.path,
+            root,
+        )
         anchor = max(
             (base for base in roots if path.is_relative_to(base)),
             key=lambda base: len(base.parts),
@@ -578,13 +538,8 @@ def _check_candidate_scope(
         try:
             path = os.fsdecode(record.split(b"\t", 1)[1])
         except IndexError as error:
-            raise CandidateError(
-                "Malformed Git entry for candidate scope"
-            ) from error
-        if any(
-            name == path or name.startswith(path + "/")
-            for name in included_paths
-        ):
+            raise CandidateError("Malformed Git entry for candidate scope") from error
+        if any(name == path or name.startswith(path + "/") for name in included_paths):
             raise CandidateBlockedFileError(
                 f"Gitlink is unsupported in candidate scope: {path!r}"
             )
@@ -641,26 +596,17 @@ def _json_bytes(value: object) -> bytes:
 
 def _validate_path(path: object) -> str:
     """Validate a stored path before it reaches a filesystem operation."""
-    if (
-        not isinstance(path, str)
-        or not path
-        or path.startswith("/")
-        or "\x00" in path
-    ):
+    if not isinstance(path, str) or not path or path.startswith("/") or "\x00" in path:
         raise CandidateError("Invalid path in candidate manifest")
     parts = path.split("/")
     if any(part in {"", ".", "..", ".git"} for part in parts):
         raise CandidateError(f"Unsafe path in candidate manifest: {path!r}")
     if "\\" in path:
-        raise CandidateError(
-            f"Non-portable path in candidate manifest: {path!r}"
-        )
+        raise CandidateError(f"Non-portable path in candidate manifest: {path!r}")
     try:
         path.encode("utf-8")
     except UnicodeEncodeError as error:
-        raise CandidateError(
-            "Invalid UTF-8 path in candidate manifest"
-        ) from error
+        raise CandidateError("Invalid UTF-8 path in candidate manifest") from error
     return path
 
 
@@ -697,10 +643,7 @@ def _parse_seal(
     uses = document["authorized_uses"]
     if (
         not uses
-        or any(
-            not isinstance(use, str) or use not in _ALLOWED_USES
-            for use in uses
-        )
+        or any(not isinstance(use, str) or use not in _ALLOWED_USES for use in uses)
         or uses != sorted(set(uses))
     ):
         raise CandidateError("Candidate seal has invalid authorized uses")
@@ -716,9 +659,7 @@ def _parse_seal(
     prior_scope_path = None
     for path in included_paths:
         _validate_path(path)
-        if prior_scope_path is not None and path.startswith(
-            prior_scope_path + "/"
-        ):
+        if prior_scope_path is not None and path.startswith(prior_scope_path + "/"):
             raise CandidateError("Candidate scope paths cannot overlap")
         included_set.add(path)
         prior_scope_path = path
@@ -726,13 +667,13 @@ def _parse_seal(
     parsed_files = []
     prior_path = None
     for entry in document["manifest"]:
-        if (
-            not isinstance(entry, dict)
-            or set(entry) != {"path", "digest", "size", "mode"}
-        ):
-            raise CandidateError(
-                "Candidate seal has an invalid manifest entry"
-            )
+        if not isinstance(entry, dict) or set(entry) != {
+            "path",
+            "digest",
+            "size",
+            "mode",
+        }:
+            raise CandidateError("Candidate seal has an invalid manifest entry")
         path = _validate_path(entry["path"])
         file_digest = entry["digest"]
         size = entry["size"]
@@ -748,16 +689,10 @@ def _parse_seal(
             or mode not in {"100644", "100755"}
             or path not in included_set
         ):
-            raise CandidateError(
-                "Candidate seal has an invalid manifest entry"
-            )
+            raise CandidateError("Candidate seal has an invalid manifest entry")
         if len(store.read(file_digest)) != size:
-            raise CandidateError(
-                f"Sealed file size differs for {path!r}"
-            )
-        parsed_files.append(
-            CandidateFile(path, file_digest, size, mode == "100755")
-        )
+            raise CandidateError(f"Sealed file size differs for {path!r}")
+        parsed_files.append(CandidateFile(path, file_digest, size, mode == "100755"))
         prior_path = path
 
     _validate_workspace_document(document["workspace"])
@@ -791,21 +726,15 @@ def _validate_workspace_document(document: dict[str, object]) -> None:
             or identity["device"] < 0
             or identity["inode"] <= 0
         ):
-            raise CandidateError(
-                "Candidate seal has invalid workspace identity"
-            )
+            raise CandidateError("Candidate seal has invalid workspace identity")
 
 
 def _quarantine_marker(candidate_digest: str) -> bytes:
     """Return deterministic, durable evidence that this seal is quarantined."""
-    return _json_bytes(
-        {"format": _QUARANTINE_FORMAT, "candidate": candidate_digest}
-    )
+    return _json_bytes({"format": _QUARANTINE_FORMAT, "candidate": candidate_digest})
 
 
-def _ensure_not_quarantined(
-    store: ArtifactStore, candidate_digest: str
-) -> None:
+def _ensure_not_quarantined(store: ArtifactStore, candidate_digest: str) -> None:
     """Reject a candidate whose deterministic quarantine record is present."""
     marker = _quarantine_marker(candidate_digest)
     marker_digest = hashlib.sha256(marker).hexdigest()
@@ -817,9 +746,7 @@ def _ensure_not_quarantined(
         # The content-addressed store normally catches this first. Keep this
         # check explicit because quarantine state is an admission decision.
         raise CandidateError("Candidate quarantine record is inconsistent")
-    raise CandidateQuarantinedError(
-        f"Candidate {candidate_digest} is quarantined"
-    )
+    raise CandidateQuarantinedError(f"Candidate {candidate_digest} is quarantined")
 
 
 def _persist_quarantine(store: ArtifactStore, candidate_digest: str) -> None:
@@ -854,9 +781,7 @@ def _seal_candidate_snapshot(
     # before publication so any intervening drift is rejected as well.
     before_blobs = _source_observation(workspace, selected_paths)
     if before_blobs != second_observation:
-        raise CandidateError(
-            "Workspace changed before candidate blob publication"
-        )
+        raise CandidateError("Workspace changed before candidate blob publication")
 
     manifest = []
     for path in sorted(first):
@@ -876,9 +801,7 @@ def _seal_candidate_snapshot(
     # exact observations whose bytes were just published.
     after_blobs = _source_observation(workspace, selected_paths)
     if after_blobs != before_blobs:
-        raise CandidateError(
-            "Workspace changed during candidate blob publication"
-        )
+        raise CandidateError("Workspace changed during candidate blob publication")
 
     document = {
         "format": _SEAL_FORMAT,
@@ -941,9 +864,7 @@ def seal_candidate(
         raise CandidateError("Included paths must be text values")
     selected_paths = tuple(sorted(set(supplied_paths)))
     if not selected_paths:
-        raise CandidateError(
-            "Candidate input scope must include at least one path"
-        )
+        raise CandidateError("Candidate input scope must include at least one path")
     previous = None
     for path in selected_paths:
         _validate_path(path)
@@ -951,14 +872,10 @@ def seal_candidate(
             raise CandidateError("Candidate scope paths cannot overlap")
         previous = path
     if isinstance(authorized_uses, (str, bytes)):
-        raise CandidateAuthorizationError(
-            "Authorized uses must be a collection"
-        )
+        raise CandidateAuthorizationError("Authorized uses must be a collection")
     supplied_uses = tuple(authorized_uses)
     if any(not isinstance(use, str) for use in supplied_uses):
-        raise CandidateAuthorizationError(
-            "Authorized uses must be text values"
-        )
+        raise CandidateAuthorizationError("Authorized uses must be text values")
     uses = tuple(sorted(set(supplied_uses)))
     if not uses or any(use not in _ALLOWED_USES for use in uses):
         raise CandidateAuthorizationError(
@@ -986,16 +903,28 @@ def load_candidate_seal(store: ArtifactStore, digest: str) -> CandidateSeal:
     return seal
 
 
+def inspect_candidate_seal(store: ArtifactStore, digest: str) -> CandidateSeal:
+    """Validate immutable candidate metadata for checkpoint lineage only.
+
+    Unlike :func:`load_candidate_seal`, this inspection also returns a seal
+    whose source has been quarantined after workspace drift. It verifies the
+    seal and all referenced blobs but does not admit the candidate for review,
+    testing, materialization, or other active use. Callers must still enforce
+    workspace binding, authorized use, and current freshness before use.
+    """
+    seal, _ = _parse_seal(store, digest)
+    return seal
+
+
 def _check_workspace_binding(
     document: dict[str, object], workspace: ManagedWorkspace
 ) -> None:
     """Require the caller's exact recorded managed-worktree identity."""
     if not isinstance(workspace, ManagedWorkspace):
         raise TypeError("Expected a ManagedWorkspace")
-    if (
-        document["base_commit"] != workspace.base_commit
-        or document["workspace"] != _workspace_document(workspace)
-    ):
+    if document["base_commit"] != workspace.base_commit or document[
+        "workspace"
+    ] != _workspace_document(workspace):
         raise CandidateWorkspaceMismatchError(
             "Candidate seal belongs to a different managed workspace"
         )
@@ -1099,6 +1028,7 @@ def candidate_transaction_lock(
     seal, document = _parse_seal(store, candidate_digest)
     _check_workspace_binding(document, workspace)
     with _locked(workspace.identity):
+
         def recheck() -> CandidateSeal:
             """Verify quarantine, identity and source while the lock is held."""
             try:
@@ -1119,9 +1049,7 @@ def candidate_transaction_lock(
 def _overlaps(first: Path, second: Path) -> bool:
     """Return whether two canonical directories are equal or nested."""
     return (
-        first == second
-        or first.is_relative_to(second)
-        or second.is_relative_to(first)
+        first == second or first.is_relative_to(second) or second.is_relative_to(first)
     )
 
 
@@ -1207,8 +1135,7 @@ def _check_destination_parent(parent: Path, parent_fd: int) -> None:
         for part in parent.parts[1:]:
             metadata = os.fstat(descriptor)
             if metadata.st_uid not in trusted_owners or (
-                metadata.st_mode & 0o022
-                and not metadata.st_mode & stat.S_ISVTX
+                metadata.st_mode & 0o022 and not metadata.st_mode & stat.S_ISVTX
             ):
                 raise CandidateMaterializationError(
                     "Materialization parent has an untrusted ancestor"
@@ -1271,9 +1198,7 @@ def _verify_materialized_path_identity(
                 "Materialized view path changed before return"
             )
 
-        named_root_fd = os.open(
-            target.name, _DIRECTORY_FLAGS, dir_fd=parent_fd
-        )
+        named_root_fd = os.open(target.name, _DIRECTORY_FLAGS, dir_fd=parent_fd)
         opened_descriptors.append(named_root_fd)
         named_root = os.fstat(named_root_fd)
         if (named_root.st_dev, named_root.st_ino) != (
@@ -1304,9 +1229,7 @@ def _final_path_admission(target: Path, parent_fd: int, root_fd: int) -> None:
         opened.append(path_parent_fd)
         path_root_fd = os.open(target, _DIRECTORY_FLAGS)
         opened.append(path_root_fd)
-        named_root_fd = os.open(
-            target.name, _DIRECTORY_FLAGS, dir_fd=parent_fd
-        )
+        named_root_fd = os.open(target.name, _DIRECTORY_FLAGS, dir_fd=parent_fd)
         opened.append(named_root_fd)
         for left, right in (
             (path_parent_fd, parent_fd),
@@ -1315,9 +1238,7 @@ def _final_path_admission(target: Path, parent_fd: int, root_fd: int) -> None:
         ):
             actual = os.fstat(left)
             expected = os.fstat(right)
-            if (actual.st_dev, actual.st_ino) != (
-                expected.st_dev, expected.st_ino
-            ):
+            if (actual.st_dev, actual.st_ino) != (expected.st_dev, expected.st_ino):
                 raise CandidateMaterializationError(
                     "Materialized view path changed before return"
                 )
@@ -1375,16 +1296,12 @@ def _materialize_files(
         parent_fd = (
             os.dup(root_fd)
             if len(parts) == 1
-            else _create_relative_directory(
-                root_fd, parts[:-1], created_directories
-            )
+            else _create_relative_directory(root_fd, parts[:-1], created_directories)
         )
         try:
             content = store.read(entry.digest)
             if len(content) != entry.size:
-                raise CandidateError(
-                    f"Sealed file size differs for {entry.path!r}"
-                )
+                raise CandidateError(f"Sealed file size differs for {entry.path!r}")
             descriptor = os.open(
                 parts[-1],
                 os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
@@ -1392,9 +1309,7 @@ def _materialize_files(
                 dir_fd=parent_fd,
             )
             try:
-                os.fchmod(
-                    descriptor, 0o755 if entry.executable else 0o644
-                )
+                os.fchmod(descriptor, 0o755 if entry.executable else 0o644)
                 _write_all(descriptor, content)
                 os.fsync(descriptor)
             finally:
@@ -1405,9 +1320,7 @@ def _materialize_files(
     os.fsync(root_fd)
 
 
-def _verify_materialized_view(
-    root_fd: int, files: tuple[CandidateFile, ...]
-) -> None:
+def _verify_materialized_view(root_fd: int, files: tuple[CandidateFile, ...]) -> None:
     """Re-read a view and require its exact file bytes and modes."""
     observed: dict[str, _CapturedFile] = {}
     included_paths = tuple(entry.path for entry in files)
@@ -1420,8 +1333,7 @@ def _verify_materialized_view(
         strict=True,
     )
     expected = {
-        entry.path: (entry.digest, entry.size, entry.executable)
-        for entry in files
+        entry.path: (entry.digest, entry.size, entry.executable) for entry in files
     }
     actual = {
         path: (captured.digest, len(captured.content), captured.executable)
@@ -1490,9 +1402,7 @@ def _materialize_candidate_locked(
                 "Could not reserve materialization destination"
             ) from error
         try:
-            root_fd = os.open(
-                target.name, _DIRECTORY_FLAGS, dir_fd=parent_fd
-            )
+            root_fd = os.open(target.name, _DIRECTORY_FLAGS, dir_fd=parent_fd)
         except OSError as error:
             raise CandidateMaterializationError(
                 "Could not open reserved materialization destination"
@@ -1521,35 +1431,27 @@ def _materialize_candidate_locked(
             # is detected by the captured file and policy metadata.
             prior: _SourceObservation | None = None
             for _ in range(2):
-                before = _verify_source(
-                    store, candidate_digest, document, workspace
-                )
+                before = _verify_source(store, candidate_digest, document, workspace)
                 if prior is not None and before != prior:
                     _persist_quarantine(store, candidate_digest)
                     raise CandidateQuarantinedError(
-                        f"Candidate {candidate_digest} changed between "
-                        "final admissions"
+                        f"Candidate {candidate_digest} changed between final admissions"
                     )
                 _ensure_not_quarantined(store, candidate_digest)
                 _check_materialization_destination(target, workspace, store)
                 _final_path_admission(target, parent_fd, root_fd)
                 _verify_materialized_view(root_fd, seal.files)
-                after = _verify_source(
-                    store, candidate_digest, document, workspace
-                )
+                after = _verify_source(store, candidate_digest, document, workspace)
                 _ensure_not_quarantined(store, candidate_digest)
                 if before != after:
                     _persist_quarantine(store, candidate_digest)
                     raise CandidateQuarantinedError(
-                        f"Candidate {candidate_digest} changed during "
-                        "final admission"
+                        f"Candidate {candidate_digest} changed during final admission"
                     )
                 prior = after
             _check_materialization_destination(target, workspace, store)
             _verify_materialized_path_identity(target, parent_fd, root_fd)
-            after_path = _verify_source(
-                store, candidate_digest, document, workspace
-            )
+            after_path = _verify_source(store, candidate_digest, document, workspace)
             _ensure_not_quarantined(store, candidate_digest)
             if after_path != prior:
                 _persist_quarantine(store, candidate_digest)
@@ -1565,6 +1467,7 @@ def _materialize_candidate_locked(
             os.close(root_fd)
     finally:
         os.close(parent_fd)
+
 
 def materialize_candidate(
     store: ArtifactStore,
@@ -1592,9 +1495,7 @@ def materialize_candidate(
     that it is disposable.
     """
     if not isinstance(use, str) or use not in _ALLOWED_USES:
-        raise CandidateAuthorizationError(
-            f"Unsupported candidate use: {use!r}"
-        )
+        raise CandidateAuthorizationError(f"Unsupported candidate use: {use!r}")
     seal, document = _parse_seal(store, candidate_digest)
     _ensure_not_quarantined(store, candidate_digest)
     _check_workspace_binding(document, workspace)

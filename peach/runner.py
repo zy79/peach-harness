@@ -12,22 +12,24 @@ import json
 import re
 import threading
 import uuid
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import asdict, dataclass, replace as dataclass_replace
 from datetime import UTC, datetime
 from hashlib import sha256
-from typing import Callable, Literal, Protocol, TypeVar, cast
+from typing import Callable, Literal, NoReturn, Protocol, TypeVar, cast
 
 from .artifacts import ArtifactStore, utc_timestamp
 from .checks import CheckContractConfirmationError, load_check_contracts
 from .candidate import (
     CandidateError,
     candidate_transaction_lock,
+    inspect_candidate_seal,
     load_candidate_seal,
     verify_candidate,
     workspace_identity_digest,
 )
 from .decisions import (
+    AcceptanceBlockedError,
     AcceptancePolicy,
     ApprovalDecision,
     CriterionDecision,
@@ -46,10 +48,17 @@ from .decisions import (
     _RECORD_FORMAT,
     _accepted_steps,
     _event_step_id,
+    _evaluation_binding,
+    _human_response_bundle,
+    _validate_binding,
+    _validate_decision_lifecycle,
+    _validate_rejection,
+    _verify_persisted_human_responses,
     decide_step,
     load_accepted_step_result,
     record_evaluation,
     record_review,
+    validate_persisted_cumulative_checks,
     verify_final_cumulative_checks,
 )
 from .plan import (
@@ -64,8 +73,13 @@ from .plan import (
 from .report import (
     FinalReportError,
     FinalReportReplayError,
+    _event_attempt_roles,
+    _handover_event_after_acceptance,
+    _register_attempt_role,
+    _validate_accepted_step_coder_lifecycle,
     build_final_check_attempt_document,
     build_final_report_document,
+    load_final_check_attempt,
     seal_final_check_attempt,
     seal_final_report,
     validate_final_report_for_completion,
@@ -97,6 +111,7 @@ from .sessions import (
 from .state import (
     AuditEvent,
     RunLifecycleConflictError,
+    RunState,
     StateConflictError,
     StateStore,
 )
@@ -113,9 +128,11 @@ _RUN_PLAN_BINDING_FIELDS = {
     "check_contract_digest",
     "workspace_identity_digest",
 }
-_RUNNER_CHECKPOINT_FORMAT = "peach-runner-checkpoint-3"
-_PREVIOUS_RUNNER_CHECKPOINT_FORMAT = "peach-runner-checkpoint-2"
-_LEGACY_RUNNER_CHECKPOINT_FORMAT = "peach-runner-checkpoint-1"
+_RUNNER_CHECKPOINT_FORMAT = "peach-runner-checkpoint-5"
+_PREVIOUS_RUNNER_CHECKPOINT_FORMAT = "peach-runner-checkpoint-4"
+_OLDER_RUNNER_CHECKPOINT_FORMAT = "peach-runner-checkpoint-3"
+_LEGACY_RUNNER_CHECKPOINT_FORMAT = "peach-runner-checkpoint-2"
+_OLDEST_RUNNER_CHECKPOINT_FORMAT = "peach-runner-checkpoint-1"
 _HELD_RECOVERY_STAGES = frozenset(
     {
         "paused",
@@ -155,11 +172,19 @@ _RUNNER_CHECKPOINT_FIELDS = {
     "check_contract_digest",
     "workspace_identity_digest",
     "coder_scope",
+    "handover_scope",
+    "next_step_id",
 }
 _PREVIOUS_RUNNER_CHECKPOINT_FIELDS = _RUNNER_CHECKPOINT_FIELDS - {
+    "next_step_id",
+}
+_OLDER_RUNNER_CHECKPOINT_FIELDS = _PREVIOUS_RUNNER_CHECKPOINT_FIELDS - {
+    "handover_scope",
+}
+_LEGACY_RUNNER_CHECKPOINT_FIELDS = _OLDER_RUNNER_CHECKPOINT_FIELDS - {
     "coder_attempt_id",
 }
-_LEGACY_RUNNER_CHECKPOINT_FIELDS = _PREVIOUS_RUNNER_CHECKPOINT_FIELDS - {
+_OLDEST_RUNNER_CHECKPOINT_FIELDS = _LEGACY_RUNNER_CHECKPOINT_FIELDS - {
     "plan_digest",
     "execution_revision",
     "check_contract_digest",
@@ -813,6 +838,8 @@ class RunnerCheckpoint:
     check_contract_digest: str = ""
     workspace_identity_digest: str = ""
     coder_scope: SessionScope | None = None
+    handover_scope: SessionScope | None = None
+    next_step_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -833,6 +860,34 @@ class _AuthorizedResume:
     handback_evidence_reference: str | None = None
     handback_binding_reference: str | None = None
     handback: CoderHandback | None = None
+    handover_attempt_id: str | None = None
+    previous_reviews: tuple[VerifiedReview, ...] = ()
+    prior_dispositions: tuple[FindingDisposition, ...] = ()
+
+
+_RejectedRepairContext = tuple[
+    tuple[str, ...],
+    tuple[str, ...],
+    str,
+    str,
+    str,
+    tuple[str, ...],
+    str,
+    tuple[VerifiedReview, ...],
+    tuple[FindingDisposition, ...],
+]
+
+
+@dataclass(frozen=True)
+class _RetainedHandoverAttempt:
+    """Durable packet and receipt outputs from an uncommitted handover."""
+
+    attempt_id: str
+    preflight_reference: str
+    packet_digest: str
+    receipt_digest: str
+    attempt_record_reference: str | None
+    output: HandoverOutput
 
 
 def _require_text(value: object, label: str) -> None:
@@ -1107,7 +1162,11 @@ class Runner:
                 prior_evidence_references=held_event.evidence,
             ) from error
         self._validate_recovery_action(request, decision, checkpoint)
-        if checkpoint["active_stage"] not in {"ready", "fix_required"}:
+        if checkpoint["active_stage"] not in {
+            "ready",
+            "fix_required",
+            "step_accepted",
+        }:
             raise RunnerBlockedError(
                 "This Runner cannot safely restart the retained active stage"
             )
@@ -1116,68 +1175,105 @@ class Runner:
                 "Recovery evidence must not alias the checkpoint reference"
             )
 
-        try:
-            attestation_reference = authority.verify_current_decision(
-                self.artifacts,
-                self.policy,
-                request,
-                decision,
-                checkpoint,
+        candidate_digest = checkpoint.get("candidate_digest")
+        if candidate_digest is not None and not isinstance(candidate_digest, str):
+            raise RunnerBlockedError(
+                "Recovery checkpoint candidate binding is malformed"
             )
-        except RecoveryAuthorizationError as error:
-            raise RunnerBlockedError(
-                "Recovery authority rejected the operator decision"
-            ) from error
-        _require_digest(attestation_reference, "Recovery authority attestation")
+        candidate_lock = (
+            candidate_transaction_lock(self.artifacts, candidate_digest, self.workspace)
+            if isinstance(candidate_digest, str)
+            else nullcontext(lambda: None)
+        )
+        confirmed = self._assert_plan_source(request)
         try:
-            self.artifacts.verify(attestation_reference)
-            for evidence_reference in decision.evidence_references:
-                self.artifacts.verify(evidence_reference)
-        except (OSError, RuntimeError, TypeError, ValueError) as error:
-            raise RunnerBlockedError(
-                "Recovery authority attestation is unavailable"
-            ) from error
+            with lock_confirmed_plan_source(confirmed) as verify_plan:
+                with candidate_lock as verify_candidate:
+                    # Keep both source locks across the authority callback and
+                    # the resume transition. The authority is an external
+                    # boundary and may itself expose plan or candidate drift.
+                    verify_plan()
+                    verify_candidate()
+                    self.workspace.verify()
+                    try:
+                        attestation_reference = authority.verify_current_decision(
+                            self.artifacts,
+                            self.policy,
+                            request,
+                            decision,
+                            checkpoint,
+                        )
+                    except RecoveryAuthorizationError as error:
+                        raise RunnerBlockedError(
+                            "Recovery authority rejected the operator decision"
+                        ) from error
+                    _require_digest(
+                        attestation_reference, "Recovery authority attestation"
+                    )
+                    try:
+                        self.artifacts.verify(attestation_reference)
+                        for evidence_reference in decision.evidence_references:
+                            self.artifacts.verify(evidence_reference)
+                    except (OSError, RuntimeError, TypeError, ValueError) as error:
+                        raise RunnerBlockedError(
+                            "Recovery authority attestation is unavailable"
+                        ) from error
 
-        decision_record = {
-            "format": "peach-runner-recovery-decision-1",
-            "checkpoint_digest": checkpoint_digest,
-            "request_digest": self._recovery_request_digest(request),
-            "action": decision.action,
-            "actor": decision.actor,
-            "rationale": decision.rationale,
-            "authority_id": authority.identity,
-            "attestation_reference": attestation_reference,
-            "evidence_references": decision.evidence_references,
-        }
-        decision_reference = self.artifacts.publish(_canonical_json(decision_record))
-        structural_references = {
-            checkpoint_digest,
-            decision_reference,
-            attestation_reference,
-        }
-        if len(structural_references) != 3 or structural_references.intersection(
-            decision.evidence_references
-        ):
-            raise RunnerBlockedError(
-                "Recovery evidence references alias decision bindings"
-            )
-        return self.state.resume_run(
-            request.run_id,
-            expected_version=expected_version,
-            stage=str(checkpoint["active_stage"]),
-            command_id=command_id,
-            actor=self.policy.runner_id,
-            evidence=tuple(
-                dict.fromkeys(
-                    (
+                    decision_record = {
+                        "format": "peach-runner-recovery-decision-1",
+                        "checkpoint_digest": checkpoint_digest,
+                        "request_digest": self._recovery_request_digest(request),
+                        "action": decision.action,
+                        "actor": decision.actor,
+                        "rationale": decision.rationale,
+                        "authority_id": authority.identity,
+                        "attestation_reference": attestation_reference,
+                        "evidence_references": decision.evidence_references,
+                    }
+                    decision_reference = self.artifacts.publish(
+                        _canonical_json(decision_record)
+                    )
+                    structural_references = {
                         checkpoint_digest,
                         decision_reference,
                         attestation_reference,
-                        *decision.evidence_references,
+                    }
+                    if len(
+                        structural_references
+                    ) != 3 or structural_references.intersection(
+                        decision.evidence_references
+                    ):
+                        raise RunnerBlockedError(
+                            "Recovery evidence references alias decision bindings"
+                        )
+
+                    # Recheck immediately before the durable state change. The
+                    # held locks exclude cooperating writers until resume_run
+                    # has committed its audit and lifecycle records.
+                    verify_plan()
+                    verify_candidate()
+                    self.workspace.verify()
+                    return self.state.resume_run(
+                        request.run_id,
+                        expected_version=expected_version,
+                        stage=str(checkpoint["active_stage"]),
+                        command_id=command_id,
+                        actor=self.policy.runner_id,
+                        evidence=tuple(
+                            dict.fromkeys(
+                                (
+                                    checkpoint_digest,
+                                    decision_reference,
+                                    attestation_reference,
+                                    *decision.evidence_references,
+                                )
+                            )
+                        ),
                     )
-                )
-            ),
-        )
+        except (PlanSourceChangedError, CandidateError, WorkspaceError) as error:
+            raise RunnerBlockedError(
+                "Recovery plan or candidate changed before resume committed"
+            ) from error
 
     def complete_plan(self, request: StepRunRequest) -> PlanCompletionResult:
         """Seal the whole-plan report before recording terminal completion.
@@ -1198,6 +1294,7 @@ class Runner:
                 _prior_coder_session_ids,
                 _prior_reviewer_session_ids,
                 confirmed,
+                _pending_handover_recovery,
             ) = self._validate_step_request(request)
             if not accepted_replay:
                 raise RunnerBlockedError(
@@ -1656,17 +1753,27 @@ class Runner:
         handback: CoderHandback | None = None
         finding_ids: tuple[str, ...] = ()
         evidence: tuple[str, ...] = ()
+        recovery_evidence_references: tuple[str, ...] = ()
         repair_context: tuple[str, ...] = ()
         repair_context_reference: str | None = None
         accepted_candidate_digest: str | None = None
         accepted_candidate_evidence: tuple[str, ...] = ()
+        pending_handover_recovery = False
         request_validated = False
+
+        def retain_recovery_evidence(references: tuple[str, ...]) -> tuple[str, ...]:
+            """Keep active-resume lineage when stage evidence is replaced."""
+            if not recovery_evidence_references:
+                return references
+            return tuple(dict.fromkeys((*recovery_evidence_references, *references)))
+
         try:
             (
                 accepted_replay,
                 prior_coder_session_ids,
                 prior_reviewer_session_ids,
                 confirmed,
+                pending_handover_recovery,
             ) = self._validate_step_request(request)
             request_validated = True
             if not accepted_replay:
@@ -1674,12 +1781,14 @@ class Runner:
                     accepted_candidate_digest,
                     accepted_candidate_evidence,
                 ) = self._assert_accepted_prefix_candidate(request)
-            self.workspace.verify()
+            if not pending_handover_recovery:
+                self.workspace.verify()
             recovery = self._ensure_run_started(request, confirmed)
             if recovery is not None:
                 handback = recovery.handback
                 finding_ids = recovery.finding_ids
                 evidence = recovery.evidence_references
+                recovery_evidence_references = recovery.evidence_references
                 repair_context = recovery.repair_context
                 repair_context_reference = recovery.repair_context_reference
                 if recovery.candidate_digest is not None:
@@ -1701,11 +1810,29 @@ class Runner:
                         )
             if accepted_replay:
                 return self._replay_accepted_final_step(request)
+            if pending_handover_recovery:
+                if (
+                    recovery is None
+                    or recovery.active_stage != "step_accepted"
+                    or recovery.action != "retry"
+                    or recovery.handback is None
+                ):
+                    raise RunnerBlockedError(
+                        "Accepted handover retry lacks an authenticated recovery"
+                    )
+                return self._resume_accepted_handover(
+                    request,
+                    confirmed,
+                    recovery,
+                )
             repair_count = 0
             review_count = 0
             previous_reviews: list[VerifiedReview] = []
             prior_dispositions: tuple[FindingDisposition, ...] = ()
             dispute_assessments: list[FindingDispositionEvidence] = []
+            if recovery is not None and recovery.previous_reviews:
+                previous_reviews = list(recovery.previous_reviews)
+                prior_dispositions = recovery.prior_dispositions
             seen_failure_states = self._load_no_progress_history(
                 request,
                 allow_prior_coder_scope=(
@@ -1720,14 +1847,32 @@ class Runner:
             )
             allow_recovery_scope_change = (
                 recovery is not None
-                and recovery.active_stage == "fix_required"
+                and recovery.active_stage in {"fix_required", "ready"}
                 and recovery.action in {"switch", "replace"}
+                and handback is not None
             )
 
             while True:
                 if handback is None:
+                    coder_request = request
+                    if (
+                        recovery is not None
+                        and recovery.active_stage == "ready"
+                        and recovery.repair_context
+                    ):
+                        context = "\n".join(
+                            f"- {item}" for item in recovery.repair_context
+                        )
+                        coder_request = dataclass_replace(
+                            request,
+                            implementation_prompt=(
+                                f"{request.implementation_prompt}\n\n"
+                                "Authorized recovery handover context:\n"
+                                f"{context}"
+                            ),
+                        )
                     coder_result = self._coder_attempt(
-                        request,
+                        coder_request,
                         "implement",
                         None,
                         finding_ids,
@@ -1797,9 +1942,11 @@ class Runner:
                 # Keep the previous sealed candidate in the checkpoint until
                 # a replacement or repair handback passes all binding checks.
                 handback = candidate_handback
-                evidence = (
-                    handback.evidence_reference,
-                    handback.candidate_digest,
+                evidence = retain_recovery_evidence(
+                    (
+                        handback.evidence_reference,
+                        handback.candidate_digest,
+                    )
                 )
                 if resume_ready_candidate:
                     resume_ready_candidate = False
@@ -1845,16 +1992,20 @@ class Runner:
                     additional_evidence_references=evidence,
                 )
                 if isinstance(self_review, SelfReviewHandback):
-                    evidence = (
-                        handback.evidence_reference,
-                        self_review.evidence_reference,
+                    evidence = retain_recovery_evidence(
+                        (
+                            handback.evidence_reference,
+                            self_review.evidence_reference,
+                        )
                     )
                 self._verify_self_review(handback, self_review, self_review_attempt)
                 self.artifacts.verify(self_review.evidence_reference)
                 # A self-review provider can accidentally mutate the worktree
                 # while inspecting it. Reject that candidate before tests run.
                 self._assert_candidate(handback)
-                evidence = (handback.evidence_reference, self_review.evidence_reference)
+                evidence = retain_recovery_evidence(
+                    (handback.evidence_reference, self_review.evidence_reference)
+                )
                 if self_review.verdict == "blocked":
                     blocked_finding_ids, blocked_context = self._merge_repair_context(
                         finding_ids,
@@ -1867,6 +2018,7 @@ class Runner:
                         handback,
                         coder_binding_digest,
                         trigger="self_review_blocked",
+                        trigger_attempt_id=self_review.attempt_id,
                         finding_ids=blocked_finding_ids,
                         repair_context=blocked_context,
                         evidence_references=tuple(
@@ -1916,6 +2068,7 @@ class Runner:
                         handback,
                         coder_binding_digest,
                         trigger="self_review_findings",
+                        trigger_attempt_id=self_review.attempt_id,
                         finding_ids=finding_ids,
                         repair_context=repair_context,
                         evidence_references=context_evidence,
@@ -1967,10 +2120,12 @@ class Runner:
                     )
                 )
                 self.artifacts.verify(self_review_record_reference)
-                evidence = (
-                    handback.evidence_reference,
-                    self_review.evidence_reference,
-                    self_review_record_reference,
+                evidence = retain_recovery_evidence(
+                    (
+                        handback.evidence_reference,
+                        self_review.evidence_reference,
+                        self_review_record_reference,
+                    )
                 )
                 self._transition(
                     request,
@@ -2006,9 +2161,11 @@ class Runner:
                     additional_evidence_references=evidence,
                 )
                 if isinstance(checks, CheckHandback):
-                    evidence = (
-                        handback.evidence_reference,
-                        *checks.evidence_references,
+                    evidence = retain_recovery_evidence(
+                        (
+                            handback.evidence_reference,
+                            *checks.evidence_references,
+                        )
                     )
                 self._verify_checks(binding, checks)
                 if checks.attempt_id != test_attempt:
@@ -2016,13 +2173,15 @@ class Runner:
                 for reference in checks.evidence_references:
                     self.artifacts.verify(reference)
                 self._assert_candidate(handback)
-                evidence = tuple(
-                    dict.fromkeys(
-                        (
-                            handback.evidence_reference,
-                            self_review.evidence_reference,
-                            *checks.evidence_references,
-                            self_review_record_reference,
+                evidence = retain_recovery_evidence(
+                    tuple(
+                        dict.fromkeys(
+                            (
+                                handback.evidence_reference,
+                                self_review.evidence_reference,
+                                *checks.evidence_references,
+                                self_review_record_reference,
+                            )
                         )
                     )
                 )
@@ -2053,6 +2212,7 @@ class Runner:
                         handback,
                         coder_binding_digest,
                         trigger="checks_failed",
+                        trigger_attempt_id=test_attempt,
                         finding_ids=finding_ids,
                         repair_context=repair_context,
                         evidence_references=context_evidence,
@@ -2117,7 +2277,9 @@ class Runner:
                     self_review_record_reference,
                     check_record_reference,
                 )
-                evidence = tuple(dict.fromkeys(checks_event_evidence))
+                evidence = retain_recovery_evidence(
+                    tuple(dict.fromkeys(checks_event_evidence))
+                )
                 self._transition(
                     request,
                     stage="ready",
@@ -2135,15 +2297,25 @@ class Runner:
                         repair_context=repair_context,
                         repair_context_reference=repair_context_reference,
                     )
-                record_evaluation(
-                    self.artifacts,
-                    self.state,
-                    self.workspace,
-                    binding,
-                    self.policy,
-                    expected_version=self._version(request),
-                    command_id=self._command_id(request, "evaluation"),
-                    actor=self.policy.runner_id,
+                self._commit_with_plan_drift_guard(
+                    request,
+                    lambda: record_evaluation(
+                        self.artifacts,
+                        self.state,
+                        self.workspace,
+                        binding,
+                        self.policy,
+                        expected_version=self._version(request),
+                        command_id=self._command_id(request, "evaluation"),
+                        actor=self.policy.runner_id,
+                    ),
+                    handback=handback,
+                    finding_ids=finding_ids,
+                    evidence_references=evidence,
+                    attempt_id=test_attempt,
+                    coder_session_id=handback.session.native_session_id,
+                    repair_context=repair_context,
+                    repair_context_reference=repair_context_reference,
                 )
                 review_count += 1
                 review_attempt = str(uuid.uuid4())
@@ -2213,7 +2385,9 @@ class Runner:
                     ),
                 )
                 if type(review) is VerifiedReview:
-                    evidence = tuple(dict.fromkeys((*evidence, review.digest)))
+                    evidence = retain_recovery_evidence(
+                        tuple(dict.fromkeys((*evidence, review.digest)))
+                    )
                 self._verify_review(
                     request,
                     handback,
@@ -2270,7 +2444,9 @@ class Runner:
                     repair_context=repair_context,
                     repair_context_reference=repair_context_reference,
                 )
-                evidence = tuple(dict.fromkeys((*evidence, *review_event.evidence)))
+                evidence = retain_recovery_evidence(
+                    tuple(dict.fromkeys((*evidence, *review_event.evidence)))
+                )
                 previous_reviews.append(review)
                 prior_dispositions = review.envelope.prior_dispositions
                 review_no_progress = self._repeated_failure_state(
@@ -2278,7 +2454,9 @@ class Runner:
                     handback.candidate_digest,
                     tuple(finding.finding_id for finding in review.envelope.findings),
                 )
-                evidence = tuple(dict.fromkeys((*evidence, review.digest)))
+                evidence = retain_recovery_evidence(
+                    tuple(dict.fromkeys((*evidence, review.digest)))
+                )
                 while True:
                     decision_evidence = self.services.acceptance_evidence(
                         request,
@@ -2388,7 +2566,7 @@ class Runner:
                     dispute_assessments.extend(new_assessments)
                     previous_reviews.append(review)
                     prior_dispositions = review.envelope.prior_dispositions
-                    evidence = followup_evidence
+                    evidence = retain_recovery_evidence(followup_evidence)
                     review_no_progress = self._repeated_failure_state(
                         seen_failure_states,
                         handback.candidate_digest,
@@ -2469,13 +2647,24 @@ class Runner:
                             ),
                         )
                     repair_evidence = tuple(
-                        dict.fromkeys((*evidence, *decision.event.evidence))
+                        dict.fromkeys(
+                            (
+                                *evidence,
+                                *decision.event.evidence,
+                                *(
+                                    (repair_context_reference,)
+                                    if repair_context_reference is not None
+                                    else ()
+                                ),
+                            )
+                        )
                     )
                     repair_context_reference = self._persist_repair_context(
                         request,
                         handback,
                         coder_binding_digest,
                         trigger="repair_context_saved",
+                        trigger_attempt_id=handback.attempt_id,
                         finding_ids=finding_ids,
                         repair_context=repair_context,
                         evidence_references=repair_evidence,
@@ -2651,7 +2840,9 @@ class Runner:
                     cause=error,
                 )
                 raise
-            if recovery.action == "retry" and recovery.coder_session_id is not None:
+            if recovery.coder_session_id is not None and (
+                recovery.action == "retry" or recovery.candidate_digest is not None
+            ):
                 handback = self._load_recovery_handback(request, events, recovery)
                 return dataclass_replace(recovery, handback=handback)
             return recovery
@@ -2851,7 +3042,43 @@ class Runner:
                 repair_context=repair_context,
                 repair_context_reference=repair_context_reference,
             )
-        if current.stage not in {"step_accepted", "ready", "fix_required"}:
+        if current.stage == "step_accepted":
+            if events and events[-1].event_type == "handover_confirmed":
+                return None
+            if (
+                request.next_step_id is None
+                and events
+                and events[-1].event_type
+                in {"step_accepted_pass", "step_accepted_by_owner"}
+                and self._event_step_id(events[-1]) == request.step_id
+            ):
+                # A final accepted step has no handover to resume. Keep its
+                # existing read-only replay route ahead of interruption
+                # handling for the new post-acceptance handover stage.
+                return None
+            if (
+                len(events) >= 3
+                and events[-1].event_type == "run_resumed"
+                and events[-1].stage == "step_accepted"
+            ):
+                try:
+                    recovery = self._load_authorized_active_resume(
+                        request,
+                        events,
+                        active_stage="step_accepted",
+                    )
+                except RunnerBlockedError as error:
+                    self._rehold_unverified_active_resume(
+                        request,
+                        events,
+                        active_stage="step_accepted",
+                        cause=error,
+                    )
+                    raise
+                handback = self._load_recovery_handback(request, events, recovery)
+                return dataclass_replace(recovery, handback=handback)
+            self._pause_interrupted_active_stage(request, "step_accepted", events)
+        if current.stage not in {"ready", "fix_required"}:
             self._pause_interrupted_active_stage(request, current.stage, events)
         if current.stage != "step_accepted":
             raise RunnerBlockedError(
@@ -3079,10 +3306,20 @@ class Runner:
                 )
             except RunnerBlockedError:
                 repair_context_reference = None
-        latest_attempt = next(
-            (event.attempt_id for event in reversed(step_events) if event.attempt_id),
-            None,
-        )
+        if active_stage == "step_accepted":
+            # The latest stage event normally belongs to review or checks. A
+            # post-acceptance checkpoint reserves a distinct handover attempt
+            # instead of reusing another role's attempt identity.
+            checkpoint_attempt_id = str(uuid.uuid4())
+        else:
+            checkpoint_attempt_id = next(
+                (
+                    event.attempt_id
+                    for event in reversed(step_events)
+                    if event.attempt_id
+                ),
+                None,
+            )
         raise self._pause(
             request,
             reason=(
@@ -3093,7 +3330,7 @@ class Runner:
             handback=handback,
             finding_ids=finding_ids,
             evidence_references=evidence_references,
-            attempt_id=latest_attempt,
+            attempt_id=checkpoint_attempt_id,
             held_stage="blocked",
             failure=cause,
             coder_session_id=(
@@ -3193,6 +3430,20 @@ class Runner:
             checkpoint.get("format") == _PREVIOUS_RUNNER_CHECKPOINT_FORMAT
             and set(checkpoint) == _PREVIOUS_RUNNER_CHECKPOINT_FIELDS
         ):
+            # Version 4 retained the recipient but predates explicit target
+            # binding. Other recovery stages can still use it; accepted-stage
+            # retries fail closed without a retained next-step ID.
+            checkpoint["next_step_id"] = None
+        elif (
+            checkpoint.get("format") == _OLDER_RUNNER_CHECKPOINT_FORMAT
+            and set(checkpoint) == _OLDER_RUNNER_CHECKPOINT_FIELDS
+        ):
+            checkpoint["handover_scope"] = None
+            checkpoint["next_step_id"] = None
+        elif (
+            checkpoint.get("format") == _LEGACY_RUNNER_CHECKPOINT_FORMAT
+            and set(checkpoint) == _LEGACY_RUNNER_CHECKPOINT_FIELDS
+        ):
             scope, coder_attempt_id = self._derive_checkpoint_coder_binding(checkpoint)
             if (
                 checkpoint["coder_scope"] is not None
@@ -3202,9 +3453,11 @@ class Runner:
                     "Previous checkpoint scope differs from verified coder history"
                 )
             checkpoint["coder_attempt_id"] = coder_attempt_id
+            checkpoint["handover_scope"] = None
+            checkpoint["next_step_id"] = None
         elif (
-            checkpoint.get("format") == _LEGACY_RUNNER_CHECKPOINT_FORMAT
-            and set(checkpoint) == _LEGACY_RUNNER_CHECKPOINT_FIELDS
+            checkpoint.get("format") == _OLDEST_RUNNER_CHECKPOINT_FORMAT
+            and set(checkpoint) == _OLDEST_RUNNER_CHECKPOINT_FIELDS
         ):
             legacy_run_id = checkpoint.get("run_id")
             if not isinstance(legacy_run_id, str) or not legacy_run_id:
@@ -3237,6 +3490,8 @@ class Runner:
                     "workspace_identity_digest": binding["workspace_identity_digest"],
                     "coder_scope": scope,
                     "coder_attempt_id": coder_attempt_id,
+                    "handover_scope": None,
+                    "next_step_id": None,
                 }
             )
         else:
@@ -3292,13 +3547,20 @@ class Runner:
         scope = checkpoint["coder_scope"]
         if scope is not None:
             self._decode_session_scope(scope, "Runner recovery checkpoint")
-        coder_attempt_id = checkpoint["coder_attempt_id"]
-        if coder_attempt_id is not None and (
-            not isinstance(coder_attempt_id, str) or not coder_attempt_id
-        ):
-            raise RunnerBlockedError(
-                "Runner recovery checkpoint coder attempt is invalid"
+        handover_scope = checkpoint["handover_scope"]
+        if handover_scope is not None:
+            self._decode_session_scope(
+                handover_scope, "Runner recovery checkpoint handover"
             )
+        coder_attempt_id = checkpoint["coder_attempt_id"]
+        if coder_attempt_id is not None:
+            _require_text(coder_attempt_id, "Recovery checkpoint coder attempt")
+        attempt_id = checkpoint["attempt_id"]
+        if attempt_id is not None:
+            _require_text(attempt_id, "Recovery checkpoint attempt")
+        next_step_id = checkpoint["next_step_id"]
+        if next_step_id is not None:
+            _require_text(next_step_id, "Recovery checkpoint next step")
         return checkpoint
 
     def _derive_checkpoint_coder_binding(
@@ -3395,6 +3657,20 @@ class Runner:
             raise RunnerBlockedError(
                 "Recovery request differs from the retained checkpoint binding"
             )
+        if checkpoint["active_stage"] == "step_accepted":
+            expected_handover_scope = (
+                asdict(request.handover_scope)
+                if request.handover_scope is not None
+                else None
+            )
+            if (
+                expected_handover_scope is None
+                or checkpoint["handover_scope"] != expected_handover_scope
+                or checkpoint["next_step_id"] != request.next_step_id
+            ):
+                raise RunnerBlockedError(
+                    "Accepted handover retry changed or lacks its target binding"
+                )
         try:
             confirmed = load_confirmed_plan(self.artifacts, request.plan_digest)
             contract_plan_digest, contracts = load_check_contracts(
@@ -3415,6 +3691,27 @@ class Runner:
             raise RunnerBlockedError(
                 "Recovery plan or check contract no longer matches the checkpoint"
             )
+        if checkpoint["active_stage"] == "step_accepted":
+            items = confirmed.mapping.dispatchable_items
+            step_indexes = [
+                index for index, item in enumerate(items) if item.id == request.step_id
+            ]
+            if len(step_indexes) != 1:
+                raise RunnerBlockedError(
+                    "Accepted recovery step is not uniquely mapped in the plan"
+                )
+            next_index = step_indexes[0] + 1
+            expected_next_step_id = (
+                items[next_index].id if next_index < len(items) else None
+            )
+            if (
+                expected_next_step_id is None
+                or request.next_step_id != expected_next_step_id
+                or checkpoint["next_step_id"] != expected_next_step_id
+            ):
+                raise RunnerBlockedError(
+                    "Accepted handover target differs from the confirmed plan"
+                )
         events = self.state.audit_events(request.run_id)
         self._verify_run_plan_binding(request, confirmed, events)
         candidate_digest = checkpoint["candidate_digest"]
@@ -3435,13 +3732,19 @@ class Runner:
             raise RunnerBlockedError(
                 "Coder session replacement requires explicit Owner confirmation"
             )
+        active_stage = checkpoint["active_stage"]
+        if active_stage == "step_accepted" and decision.action != "retry":
+            raise RunnerBlockedError(
+                "Accepted handover recovery must retry the retained session"
+            )
         if (
-            checkpoint["active_stage"] == "ready"
+            active_stage == "ready"
             and candidate_digest is not None
-            and decision.action != "retry"
+            and decision.action in {"switch", "replace"}
+            and (coder_session_id is None or scope_value is None)
         ):
             raise RunnerBlockedError(
-                "A completed ready candidate must retain its verified coder scope"
+                "Ready candidate switching requires its retained coder session and scope"
             )
         if checkpoint["active_stage"] == "fix_required" and (
             coder_session_id is None or candidate_digest is None
@@ -3455,10 +3758,29 @@ class Runner:
             else None
         )
         if coder_session_id is None:
-            if decision.action != "retry":
+            if decision.action == "replace":
                 raise RunnerBlockedError(
-                    "Switch or replacement requires a retained coder session"
+                    "Coder replacement requires a retained coder session"
                 )
+            if previous_scope is None:
+                raise RunnerBlockedError(
+                    "Recovery cannot verify the intended pre-dispatch coder scope"
+                )
+            if decision.action == "retry":
+                if request.coder_scope != previous_scope:
+                    raise RunnerBlockedError(
+                        "Retry must retain the exact coder scope from the checkpoint"
+                    )
+            elif decision.action == "switch":
+                if (
+                    request.coder_scope.profile_id == previous_scope.profile_id
+                    and request.coder_scope.profile_version
+                    == previous_scope.profile_version
+                ):
+                    raise RunnerBlockedError(
+                        "A switched coder request must select a different profile version"
+                    )
+                self._verify_recovery_destination(request, previous_scope)
             return
         if previous_scope is None:
             if decision.action == "replace" and decision.actor == self.policy.owner_id:
@@ -3779,8 +4101,9 @@ class Runner:
                 ),
             ) from error
         self._validate_recovery_action(request, decision, checkpoint)
+        rejected_repair = None
         if active_stage == "fix_required":
-            self._verify_fix_recovery_context(
+            rejected_repair = self._verify_fix_recovery_context(
                 request,
                 events,
                 checkpoint,
@@ -3789,24 +4112,120 @@ class Runner:
         handback_bindings = self._find_checkpoint_handback_reference(
             request, events, checkpoint
         )
+        if rejected_repair is not None:
+            (
+                finding_ids,
+                repair_context,
+                coder_session_id,
+                candidate_digest,
+                context_reference,
+                repair_evidence,
+                source_attempt_id,
+                _,
+                _,
+            ) = rejected_repair
+            self._transition(
+                request,
+                stage="fix_required",
+                event_type="repair_context_saved",
+                attempt_id=source_attempt_id,
+                evidence=(*repair_evidence, context_reference),
+            )
+            events = self.state.audit_events(request.run_id)
+            # The handback references above were authenticated against the
+            # pre-transition history. The appended repair event cannot change
+            # their identity, and subsequent loading sees the complete chain.
+        repair_context = tuple(cast(list[str], checkpoint["repair_context"]))
+        if rejected_repair is not None:
+            repair_context = rejected_repair[1]
+        if active_stage == "ready" and decision.action in {"switch", "replace"}:
+            previous_scope = checkpoint["coder_scope"]
+            handover_context = [
+                (
+                    "Authorized recovery handover: "
+                    f"{decision.action} by {decision.actor}; "
+                    f"reason: {decision.rationale}"
+                ),
+                (
+                    "Original task binding: "
+                    f"run={request.run_id}; step={request.step_id}; "
+                    f"plan={request.plan_digest}; "
+                    f"revision={request.execution_revision}; "
+                    f"checks={request.check_contract_digest}; "
+                    f"workspace={request.workspace_identity_digest}"
+                ),
+            ]
+            if checkpoint["candidate_digest"] is not None:
+                handover_context.extend(
+                    (
+                        (
+                            "Retain the exact ready candidate and predecessor "
+                            "session: "
+                            f"candidate={checkpoint['candidate_digest']}; "
+                            f"session={checkpoint['coder_session_id']}; "
+                            "scope="
+                            f"{_canonical_json(previous_scope).decode('utf-8')}"
+                        ),
+                        (
+                            "Continue from the retained candidate using the "
+                            "request's original task and acceptance criteria. "
+                            "Preserve all edits, findings, pending obligations, "
+                            "and audit lineage; revalidate before any new review."
+                        ),
+                    )
+                )
+            else:
+                handover_context.extend(
+                    (
+                        (
+                            "Pre-dispatch recovery has no sealed candidate. "
+                            f"Prior selected scope: "
+                            f"{_canonical_json(previous_scope).decode('utf-8')}"
+                        ),
+                        (
+                            "Inspect the current workspace and checkpoint "
+                            "evidence before continuing. Preserve any existing "
+                            "edits, findings, pending obligations, and audit "
+                            "lineage; revalidate before review."
+                        ),
+                    )
+                )
+            repair_context = tuple(
+                dict.fromkeys(
+                    (
+                        *repair_context,
+                        *handover_context,
+                    )
+                )
+            )
         return _AuthorizedResume(
             action=decision.action,
             checkpoint_digest=checkpoint_digest,
             coder_session_id=cast(str | None, checkpoint["coder_session_id"]),
             candidate_digest=cast(str | None, checkpoint["candidate_digest"]),
-            finding_ids=tuple(cast(list[str], checkpoint["finding_ids"])),
+            finding_ids=(
+                rejected_repair[0]
+                if rejected_repair is not None
+                else tuple(cast(list[str], checkpoint["finding_ids"]))
+            ),
             evidence_references=tuple(
                 dict.fromkeys(
                     (
                         checkpoint_digest,
                         *cast(list[str], checkpoint["evidence_references"]),
+                        *held_event.evidence,
+                        *resume_event.evidence,
                         *decision.evidence_references,
+                        *(rejected_repair[5] if rejected_repair is not None else ()),
+                        *((rejected_repair[4],) if rejected_repair is not None else ()),
                     )
                 )
             ),
-            repair_context=tuple(cast(list[str], checkpoint["repair_context"])),
-            repair_context_reference=cast(
-                str | None, checkpoint["repair_context_reference"]
+            repair_context=repair_context,
+            repair_context_reference=(
+                rejected_repair[4]
+                if rejected_repair is not None
+                else cast(str | None, checkpoint["repair_context_reference"])
             ),
             active_stage=active_stage,
             attempt_id=cast(str | None, checkpoint["coder_attempt_id"]),
@@ -3823,6 +4242,18 @@ class Runner:
             handback_binding_reference=(
                 handback_bindings[1] if handback_bindings is not None else None
             ),
+            handover_attempt_id=(
+                cast(str | None, checkpoint["attempt_id"])
+                if active_stage == "step_accepted"
+                and checkpoint["attempt_id"] != checkpoint["coder_attempt_id"]
+                else None
+            ),
+            previous_reviews=(
+                rejected_repair[7] if rejected_repair is not None else ()
+            ),
+            prior_dispositions=(
+                rejected_repair[8] if rejected_repair is not None else ()
+            ),
         )
 
     def _verify_fix_recovery_context(
@@ -3832,19 +4263,10 @@ class Runner:
         checkpoint: dict[str, object],
         *,
         action: RecoveryAction,
-    ) -> None:
+    ) -> _RejectedRepairContext | None:
         """Rebuild fix instructions from their original event and coder binding."""
         context_reference = checkpoint["repair_context_reference"]
         coder_attempt_id = checkpoint["coder_attempt_id"]
-        if (
-            not isinstance(context_reference, str)
-            or not isinstance(coder_attempt_id, str)
-            or not coder_attempt_id
-            or len(events) < 3
-        ):
-            raise RunnerBlockedError(
-                "Fix recovery has no complete repair-context handoff"
-            )
         source_events = events[:-2]
         trigger_events = [
             event
@@ -3857,6 +4279,55 @@ class Runner:
             }
             and self._event_step_id(event) == request.step_id
         ]
+        rejection_events = [
+            event
+            for event in source_events
+            if event.event_type == "step_rejected"
+            and self._event_step_id(event) == request.step_id
+        ]
+        if rejection_events and (
+            not trigger_events
+            or rejection_events[-1].version > trigger_events[-1].version
+        ):
+            rejection_event = rejection_events[-1]
+            rejected_repair = self._rebuild_rejected_repair_context(
+                request,
+                rejection_event,
+                tuple(
+                    event
+                    for event in source_events
+                    if event.version < rejection_event.version
+                ),
+            )
+            (
+                _,
+                _,
+                session_id,
+                candidate_digest,
+                _,
+                _,
+                attempt_id,
+                _,
+                _,
+            ) = rejected_repair
+            if (
+                session_id != checkpoint["coder_session_id"]
+                or candidate_digest != checkpoint["candidate_digest"]
+                or attempt_id != checkpoint["coder_attempt_id"]
+            ):
+                raise RunnerBlockedError(
+                    "Rejected-step recovery differs from its held coder binding"
+                )
+            return rejected_repair
+        if (
+            not isinstance(context_reference, str)
+            or not isinstance(coder_attempt_id, str)
+            or not coder_attempt_id
+            or len(events) < 3
+        ):
+            raise RunnerBlockedError(
+                "Fix recovery has no complete repair-context handoff"
+            )
         if (
             not trigger_events
             or not trigger_events[-1].evidence
@@ -3865,6 +4336,7 @@ class Runner:
             raise RunnerBlockedError(
                 "Fix recovery does not use the latest repair-context event"
             )
+        self._verify_repair_context_chain(request, source_events)
         try:
             (
                 finding_ids,
@@ -3894,6 +4366,123 @@ class Runner:
             raise RunnerBlockedError(
                 "Fix recovery context differs from its authenticated handoff"
             )
+        return None
+
+    def _verify_repair_context_chain(
+        self,
+        request: StepRunRequest,
+        events: tuple[AuditEvent, ...],
+    ) -> None:
+        """Verify ordered repair contexts before an authorized coder retry.
+
+        Live recovery must enforce the same obligation accumulation as public
+        completion replay. Otherwise a valid latest context could hide an
+        earlier finding or instruction before the next implementation turn.
+        """
+        fix_required = False
+        context_reference: str | None = None
+        pending_source: AuditEvent | None = None
+        pending_context: dict[str, object] | None = None
+        pending_unconsumed = False
+        attempt_starts: dict[str, AuditEvent] = {}
+        handback_attempt_ids: set[str] = set()
+        for index, event in enumerate(events):
+            if self._event_step_id(event) != request.step_id:
+                continue
+            if event.event_type == "coder_attempt_started":
+                attempt_id = event.attempt_id
+                if (
+                    not isinstance(attempt_id, str)
+                    or not attempt_id.strip()
+                    or attempt_id in attempt_starts
+                ):
+                    raise RunnerBlockedError(
+                        "Repair history has a missing or reused coder attempt start"
+                    )
+                attempt_starts[attempt_id] = event
+                if fix_required and (
+                    context_reference is None
+                    or event.evidence.count(context_reference) != 1
+                    or pending_source is None
+                    or not pending_source.evidence
+                    or event.evidence.count(pending_source.evidence[0]) != 1
+                ):
+                    raise RunnerBlockedError(
+                        "Repair attempt start does not retain its triggering context"
+                    )
+                pending_unconsumed = False
+                continue
+            if event.event_type == "coder_handback":
+                attempt_id = event.attempt_id
+                if not isinstance(attempt_id, str) or not attempt_id.strip():
+                    raise RunnerBlockedError(
+                        "Repair handback has no preceding unique coder attempt start"
+                    )
+                attempt_start = attempt_starts.get(attempt_id)
+                if (
+                    attempt_start is None
+                    or attempt_start.version >= event.version
+                    or attempt_id in handback_attempt_ids
+                ):
+                    raise RunnerBlockedError(
+                        "Repair handback has no preceding unique coder attempt start"
+                    )
+                handback_attempt_ids.add(attempt_id)
+                continue
+            if event.event_type in {
+                "self_review_findings",
+                "checks_failed",
+                "repair_context_saved",
+            }:
+                if not event.evidence:
+                    raise RunnerBlockedError(
+                        "Repair-stage event has no retained context"
+                    )
+                _, _, loaded_reference, _, _ = self._load_repair_context(
+                    request,
+                    event,
+                    events[:index],
+                    event.evidence[-1],
+                    allow_prior_coder_scope=True,
+                )
+                context = self._read_repair_context_record(loaded_reference)
+                coder_attempt_id = context["coder_attempt_id"]
+                source_events = [
+                    prior
+                    for prior in events[:index]
+                    if prior.event_type == "coder_handback"
+                    and prior.attempt_id == coder_attempt_id
+                    and self._event_step_id(prior) == request.step_id
+                ]
+                # _load_repair_context() has already required one unique prior
+                # source event. Reuse that verified identity for chain ordering.
+                if len(source_events) != 1:
+                    raise RunnerBlockedError(
+                        "Repair context has no unique prior coder handback"
+                    )
+                source = source_events[0]
+                if pending_context is not None and (
+                    context_reference not in event.evidence[:-1]
+                    or not set(pending_context["finding_ids"]).issubset(
+                        context["finding_ids"]
+                    )
+                    or not set(pending_context["repair_context"]).issubset(
+                        context["repair_context"]
+                    )
+                    or (pending_unconsumed and source != pending_source)
+                ):
+                    raise RunnerBlockedError(
+                        "Successive repair contexts do not retain prior obligations"
+                    )
+                pending_source = source
+                pending_context = context
+                pending_unconsumed = True
+                context_reference = event.evidence[-1]
+                fix_required = True
+            elif event.event_type == "step_rejected":
+                fix_required = True
+                pending_source = None
+                pending_unconsumed = False
 
     def _verify_held_checkpoint_evidence(
         self,
@@ -3926,7 +4515,7 @@ class Runner:
 
     def _validate_step_request(
         self, request: StepRunRequest
-    ) -> tuple[bool, frozenset[str], frozenset[str], ConfirmedPlan]:
+    ) -> tuple[bool, frozenset[str], frozenset[str], ConfirmedPlan, bool]:
         """Validate the request and return previously used role sessions."""
         if (
             workspace_identity_digest(self.workspace)
@@ -4021,11 +4610,33 @@ class Runner:
         items = confirmed.mapping.dispatchable_items
         prior_coder_session_ids: frozenset[str] = frozenset()
         prior_reviewer_session_ids: frozenset[str] = frozenset()
+        pending_handover_recovery = self._has_pending_accepted_handover(
+            request,
+            confirmed,
+            current,
+            events,
+            accepted_steps,
+        )
         if current is not None:
             (
                 prior_coder_session_ids,
                 prior_reviewer_session_ids,
-            ) = self._verify_handover_history(request, confirmed, events)
+            ) = self._verify_handover_history(
+                request,
+                confirmed,
+                events,
+                allow_pending_handover_step=(
+                    request.step_id if pending_handover_recovery else None
+                ),
+            )
+        if pending_handover_recovery:
+            return (
+                False,
+                prior_coder_session_ids,
+                prior_reviewer_session_ids,
+                confirmed,
+                True,
+            )
         if len(accepted_steps) >= len(items):
             if (
                 accepted_steps == tuple(item.id for item in items)
@@ -4037,6 +4648,7 @@ class Runner:
                     prior_coder_session_ids,
                     prior_reviewer_session_ids,
                     confirmed,
+                    False,
                 )
             raise RunnerBlockedError("The confirmed plan has no unresolved step")
         step_index = len(accepted_steps)
@@ -4051,7 +4663,127 @@ class Runner:
             raise RunnerBlockedError(
                 "Requested handover does not match the next confirmed plan step"
             )
-        return False, prior_coder_session_ids, prior_reviewer_session_ids, confirmed
+        return (
+            False,
+            prior_coder_session_ids,
+            prior_reviewer_session_ids,
+            confirmed,
+            False,
+        )
+
+    def _has_pending_accepted_handover(
+        self,
+        request: StepRunRequest,
+        confirmed: ConfirmedPlan,
+        current: RunState | None,
+        events: tuple[AuditEvent, ...],
+        accepted_steps: tuple[str, ...],
+    ) -> bool:
+        """Recognize only the current accepted step's incomplete handover."""
+        if (
+            current is None
+            or current.ended
+            or not accepted_steps
+            or accepted_steps[-1] != request.step_id
+        ):
+            return False
+        items = confirmed.mapping.dispatchable_items
+        accepted_index = len(accepted_steps) - 1
+        next_index = accepted_index + 1
+        if next_index >= len(items) or request.next_step_id != items[next_index].id:
+            return False
+        accepted_events = [
+            (index, event)
+            for index, event in enumerate(events)
+            if event.event_type in {"step_accepted_pass", "step_accepted_by_owner"}
+            and self._event_step_id(event) == request.step_id
+        ]
+        if len(accepted_events) != 1:
+            return False
+        accepted_event_index, accepted_event = accepted_events[0]
+        binding, _document = self._accepted_event_binding(accepted_event)
+        if (
+            binding.plan_digest != request.plan_digest
+            or binding.execution_revision != request.execution_revision
+            or binding.check_contract_digest != request.check_contract_digest
+            or binding.workspace_identity_digest != request.workspace_identity_digest
+            or binding.step_id != request.step_id
+        ):
+            return False
+        if (
+            accepted_event_index + 1 < len(events)
+            and events[accepted_event_index + 1].event_type == "handover_confirmed"
+        ):
+            return False
+        if any(
+            event.event_type == "handover_confirmed"
+            and self._event_step_id(event) == request.step_id
+            for event in events[accepted_event_index + 1 :]
+        ):
+            return False
+
+        if current.stage == "step_accepted":
+            if (
+                events
+                and events[-1].event_type == "run_resumed"
+                and events[-1].stage == "step_accepted"
+            ):
+                held_event = events[-2] if len(events) >= 2 else None
+                return self._held_handover_checkpoint_matches(
+                    request,
+                    binding.candidate_digest,
+                    held_event,
+                )
+            # A process can stop after acceptance and before beginning the
+            # handover. _ensure_run_started() will first create a held
+            # checkpoint; no handover work is admitted on this path.
+            return accepted_event_index == len(events) - 1
+
+        if current.stage not in _HELD_RECOVERY_STAGES or not events:
+            return False
+        held_event = events[-1]
+        if (
+            held_event.event_type != "run_resumed"
+            or held_event.stage != current.stage
+            or held_event.version != current.version
+        ):
+            return False
+        return self._held_handover_checkpoint_matches(
+            request,
+            binding.candidate_digest,
+            held_event,
+        )
+
+    def _held_handover_checkpoint_matches(
+        self,
+        request: StepRunRequest,
+        accepted_candidate_digest: str,
+        held_event: AuditEvent | None,
+    ) -> bool:
+        """Confirm a held record points at this accepted handover boundary."""
+        if (
+            held_event is None
+            or held_event.event_type != "run_resumed"
+            or not held_event.evidence
+        ):
+            return False
+        checkpoint_digest = held_event.evidence[0]
+        try:
+            checkpoint = self._load_recovery_checkpoint(checkpoint_digest)
+            self._verify_held_checkpoint_evidence(
+                held_event,
+                checkpoint_digest,
+                checkpoint,
+            )
+        except RunnerBlockedError:
+            return False
+        return (
+            checkpoint["run_id"] == request.run_id
+            and checkpoint["step_id"] == request.step_id
+            and checkpoint["active_stage"] == "step_accepted"
+            and checkpoint["candidate_digest"] == accepted_candidate_digest
+            and accepted_candidate_digest in checkpoint["evidence_references"]
+        )
 
     def _plan_digest_in_lineage(self, confirmed: ConfirmedPlan, digest: str) -> bool:
         """Check that a plan record is an ancestor of this execution revision."""
@@ -4209,6 +4941,7 @@ class Runner:
         coder_binding_reference: str,
         *,
         trigger: str,
+        trigger_attempt_id: str,
         finding_ids: tuple[str, ...],
         repair_context: tuple[str, ...],
         evidence_references: tuple[str, ...],
@@ -4221,6 +4954,7 @@ class Runner:
             candidate_digest=handback.candidate_digest,
             coder_binding_reference=coder_binding_reference,
             trigger=trigger,
+            trigger_attempt_id=trigger_attempt_id,
             finding_ids=finding_ids,
             repair_context=repair_context,
             evidence_references=evidence_references,
@@ -4319,6 +5053,7 @@ class Runner:
         candidate_digest: str,
         coder_binding_reference: str,
         trigger: str,
+        trigger_attempt_id: str,
         finding_ids: tuple[str, ...],
         repair_context: tuple[str, ...],
         evidence_references: tuple[str, ...],
@@ -4328,6 +5063,7 @@ class Runner:
         _require_text(coder_session_id, "Coder native session ID")
         _require_digest(candidate_digest, "Repair candidate digest")
         _require_text(trigger, "Repair context trigger")
+        _require_text(trigger_attempt_id, "Repair trigger attempt ID")
         if len(finding_ids) > 256 or len(repair_context) > 256:
             raise RunnerBlockedError("Repair context exceeds its item limit")
         for value in finding_ids:
@@ -4346,7 +5082,7 @@ class Runner:
                     "Repair context evidence is unavailable"
                 ) from error
         record = {
-            "format": "peach-runner-repair-context-1",
+            "format": "peach-runner-repair-context-2",
             "run_id": request.run_id,
             "step_id": request.step_id,
             "coder_attempt_id": coder_attempt_id,
@@ -4354,6 +5090,7 @@ class Runner:
             "candidate_digest": candidate_digest,
             "coder_binding_reference": coder_binding_reference,
             "trigger": trigger,
+            "trigger_attempt_id": trigger_attempt_id,
             "finding_ids": finding_ids,
             "repair_context": repair_context,
             "evidence_references": tuple(dict.fromkeys(evidence_references)),
@@ -4368,15 +5105,7 @@ class Runner:
         request: StepRunRequest,
         rejection_event: AuditEvent,
         repair_events: tuple[AuditEvent, ...],
-    ) -> tuple[
-        tuple[str, ...],
-        tuple[str, ...],
-        str,
-        str,
-        str,
-        tuple[str, ...],
-        str,
-    ]:
+    ) -> _RejectedRepairContext:
         """Rebuild repair inputs from the authenticated rejection and review."""
         if (
             rejection_event.event_type != "step_rejected"
@@ -4410,13 +5139,108 @@ class Runner:
             document.get("action") != "reject"
             or binding.run_id != request.run_id
             or binding.step_id != request.step_id
+            or binding.plan_digest != request.plan_digest
+            or binding.execution_revision != request.execution_revision
+            or binding.check_contract_digest != request.check_contract_digest
+            or binding.workspace_identity_digest != request.workspace_identity_digest
             or document.get("actor") != rejection_event.actor
+            or rejection_event.run_id != request.run_id
+            or self._event_step_id(rejection_event) != request.step_id
+            or rejection_event.stage != "fix_required"
         ):
             raise RunnerBlockedError("Rejected-step decision differs from the request")
+        try:
+            evaluation_events = [
+                event
+                for event in repair_events
+                if event.event_type == "evaluation_started"
+                and event.run_id == binding.run_id
+                and event.version < rejection_event.version
+                and _evaluation_binding(self.artifacts, event).evaluation_id
+                == binding.evaluation_id
+            ]
+        except (DecisionError, OSError, TypeError, ValueError) as error:
+            raise RunnerBlockedError(
+                "Rejected-step evaluation history is invalid"
+            ) from error
+        if (
+            len(evaluation_events) != 1
+            or _evaluation_binding(self.artifacts, evaluation_events[0]) != binding
+        ):
+            raise RunnerBlockedError(
+                "Rejected-step decision has no unique matching evaluation"
+            )
 
         raw_rejection = document.get("rejection")
-        if not isinstance(raw_rejection, dict):
-            raise RunnerBlockedError("Rejected-step feedback is unavailable")
+        raw_evidence_references = document.get("evidence_references")
+        if (
+            not isinstance(raw_rejection, dict)
+            or set(raw_rejection) != set(RejectionFeedback.__dataclass_fields__)
+            or not isinstance(raw_evidence_references, list)
+            or any(not isinstance(value, str) for value in raw_evidence_references)
+            or len(raw_evidence_references) != len(set(raw_evidence_references))
+            or rejection_event.evidence
+            != (rejection_event.evidence[0], *raw_evidence_references)
+            or document.get("review_digest") is not None
+            or document.get("cumulative_attestation_digest") is not None
+            or document.get("criterion_decisions") != []
+            or document.get("criterion_verifier_id") is not None
+            or document.get("criterion_attestation_reference") is not None
+            or document.get("approvals") != []
+            or document.get("owner_override") is not None
+        ):
+            raise RunnerBlockedError("Rejected-step decision evidence is malformed")
+        raw_rejection = dict(raw_rejection)
+        rejection_evidence = raw_rejection.get("evidence_references")
+        if not isinstance(rejection_evidence, list) or any(
+            not isinstance(value, str) for value in rejection_evidence
+        ):
+            raise RunnerBlockedError("Rejection evidence references are malformed")
+        raw_rejection["evidence_references"] = tuple(rejection_evidence)
+        try:
+            rejection = RejectionFeedback(**raw_rejection)
+            _validate_binding(binding, self.policy)
+            if rejection.actor != document.get("actor"):
+                raise DecisionError("Rejection actor differs from its decision")
+            _validate_rejection(self.artifacts, self.policy, binding, rejection)
+            human_responses = _human_response_bundle(
+                action="reject",
+                criterion_decisions=(),
+                approvals=(),
+                owner_override=None,
+                rejection=rejection,
+            )
+            human_attestation_reference = document.get(
+                "human_response_attestation_reference"
+            )
+            expected_references = tuple(
+                dict.fromkeys(
+                    (
+                        rejection.authority_reference,
+                        *rejection.evidence_references,
+                        *(
+                            (human_attestation_reference,)
+                            if human_attestation_reference is not None
+                            else ()
+                        ),
+                    )
+                )
+            )
+            if tuple(raw_evidence_references) != expected_references:
+                raise DecisionError("Rejection evidence set is incomplete or unordered")
+            _verify_persisted_human_responses(
+                self.artifacts,
+                binding,
+                self.policy,
+                "reject",
+                human_responses,
+                human_attestation_reference,
+                tuple(raw_evidence_references),
+            )
+        except (DecisionError, TypeError, ValueError) as error:
+            raise RunnerBlockedError(
+                "Rejected-step decision history is invalid"
+            ) from error
         rationale = raw_rejection.get("rationale")
         feedback = raw_rejection.get("feedback")
         _require_text(rationale, "Owner rejection rationale")
@@ -4431,15 +5255,27 @@ class Runner:
         ]
         if not source_events:
             raise RunnerBlockedError("Rejected step has no retained coder handback")
+        try:
+            self._verify_repair_context_chain(request, repair_events)
+        except RunnerBlockedError as error:
+            raise RunnerBlockedError(
+                "Rejected-step repair history is malformed"
+            ) from error
         source_event = source_events[-1]
         session_id, source_scope, candidate_digest, _ = self._coder_session_binding(
             source_event
         )
         if (
             candidate_digest != binding.candidate_digest
-            or source_scope != request.coder_scope
+            or source_scope.workspace_identity != request.workspace_identity_digest
         ):
             raise RunnerBlockedError("Rejected-step coder binding is stale")
+        try:
+            self._assert_candidate_digest(candidate_digest)
+        except RunnerBlockedError as error:
+            raise RunnerBlockedError(
+                "Rejected-step candidate seal is unavailable or stale"
+            ) from error
 
         review_events: list[tuple[AuditEvent, ReviewBinding, str, int]] = []
         for event in repair_events:
@@ -4549,6 +5385,7 @@ class Runner:
                     context_event,
                     repair_events,
                     context_event.evidence[-1],
+                    allow_prior_coder_scope=True,
                 )
             )
             finding_ids, repair_context = self._merge_repair_context(
@@ -4597,10 +5434,12 @@ class Runner:
             candidate_digest=candidate_digest,
             coder_binding_reference=source_event.evidence[2],
             trigger="repair_context_saved",
+            trigger_attempt_id=source_event.attempt_id or "",
             finding_ids=finding_ids,
             repair_context=repair_context,
             evidence_references=evidence_references,
         )
+        review_history = (*prior_reviews, review)
         return (
             finding_ids,
             repair_context,
@@ -4609,6 +5448,8 @@ class Runner:
             context_reference,
             evidence_references,
             source_event.attempt_id or "",
+            review_history,
+            review.envelope.prior_dispositions,
         )
 
     def _load_repair_context(
@@ -4622,24 +5463,19 @@ class Runner:
         expected_attempt_id: str | None = None,
     ) -> tuple[tuple[str, ...], tuple[str, ...], str, str, str]:
         """Verify repair context and its coder binding before checkpointing."""
-        document = self._read_runner_record(
-            context_reference,
-            label="Repair context",
-            expected_format="peach-runner-repair-context-1",
-            expected_fields={
-                "format",
-                "run_id",
-                "step_id",
-                "coder_attempt_id",
-                "coder_session_id",
-                "candidate_digest",
-                "coder_binding_reference",
-                "trigger",
-                "finding_ids",
-                "repair_context",
-                "evidence_references",
-            },
-        )
+        if event.event_type not in {
+            "self_review_findings",
+            "checks_failed",
+            "repair_context_saved",
+        }:
+            raise RunnerBlockedError("Repair context has an unsupported trigger event")
+        if (
+            event.run_id != request.run_id
+            or not event.evidence
+            or event.evidence[-1] != context_reference
+        ):
+            raise RunnerBlockedError("Repair context reference differs from its event")
+        document = self._read_repair_context_record(context_reference)
         step_id = self._event_step_id(event)
         binding_reference = document.get("coder_binding_reference")
         attempt_id = document.get("coder_attempt_id")
@@ -4654,9 +5490,13 @@ class Runner:
             document.get("run_id") != event.run_id
             or document.get("step_id") != step_id
             or document.get("trigger") != event.event_type
+            or not isinstance(event.attempt_id, str)
+            or not event.attempt_id.strip()
+            or document.get("trigger_attempt_id") != event.attempt_id
             or (expected_attempt_id is not None and attempt_id != expected_attempt_id)
             or not isinstance(binding_reference, str)
             or len(source_events) != 1
+            or source_events[0].version >= event.version
         ):
             raise RunnerBlockedError("Repair context is not bound to its event")
         source_event = source_events[0]
@@ -4691,9 +5531,20 @@ class Runner:
                 not isinstance(value, str) or _DIGEST_RE.fullmatch(value) is None
                 for value in evidence_references
             )
+            or len(evidence_references) != len(set(evidence_references))
             or tuple(evidence_references) != event.evidence[:-1]
         ):
             raise RunnerBlockedError("Repair context fields are malformed")
+        if (event.event_type == "self_review_findings" and not finding_ids) or (
+            event.event_type == "checks_failed"
+            and "required-checks-failed" not in finding_ids
+        ):
+            raise RunnerBlockedError("Repair context omits its triggering finding")
+        if (
+            event.event_type == "repair_context_saved"
+            and event.attempt_id != source_event.attempt_id
+        ):
+            raise RunnerBlockedError("Saved repair context names another coder attempt")
         for value in finding_ids:
             _require_text(value, "Retained repair finding ID")
         if len(finding_ids) != len(set(finding_ids)):
@@ -4713,6 +5564,28 @@ class Runner:
             context_reference,
             session_id,
             candidate_digest,
+        )
+
+    def _read_repair_context_record(self, reference: str) -> dict[str, object]:
+        """Read one exact repair-context record with a bound trigger attempt."""
+        return self._read_runner_record(
+            reference,
+            label="Repair context",
+            expected_format="peach-runner-repair-context-2",
+            expected_fields={
+                "format",
+                "run_id",
+                "step_id",
+                "coder_attempt_id",
+                "coder_session_id",
+                "candidate_digest",
+                "coder_binding_reference",
+                "trigger",
+                "trigger_attempt_id",
+                "finding_ids",
+                "repair_context",
+                "evidence_references",
+            },
         )
 
     @staticmethod
@@ -4761,8 +5634,10 @@ class Runner:
         request: StepRunRequest,
         confirmed: ConfirmedPlan,
         events: tuple[AuditEvent, ...],
+        *,
+        allow_pending_handover_step: str | None = None,
     ) -> tuple[frozenset[str], frozenset[str]]:
-        """Reopen handovers and collect unique coder and reviewer sessions."""
+        """Reopen handovers and enforce attempt and session uniqueness."""
         items = confirmed.mapping.dispatchable_items
         step_indexes = {item.id: index for index, item in enumerate(items)}
         accepted_events = [
@@ -4780,6 +5655,66 @@ class Runner:
         dispute_submissions: dict[str, set[str]] = {}
         review_attempt_ids: set[str] = set()
         dispute_attempt_ids: set[str] = set()
+        attempt_roles = _event_attempt_roles(
+            events,
+            error_type=RunnerBlockedError,
+        )
+
+        def register_attempt(attempt_id: str, role: str) -> None:
+            """Add retained receipt attempts to the shared event-role registry."""
+            _register_attempt_role(
+                attempt_roles,
+                attempt_id,
+                role,
+                error_type=RunnerBlockedError,
+            )
+
+        for event in events:
+            if event.event_type not in {
+                "plan_final_checks_passed",
+                "plan_final_checks_failed",
+            }:
+                continue
+            if event.attempt_id is None:
+                raise RunnerBlockedError(
+                    "Final plan-check history has no attempt identity"
+                )
+            if event.event_type != "plan_final_checks_passed":
+                continue
+            if not event.evidence:
+                raise RunnerBlockedError(
+                    "Passing final plan checks have no retained attempt record"
+                )
+            try:
+                final_check_record = load_final_check_attempt(
+                    self.artifacts, event.evidence[0]
+                )
+            except FinalReportError as error:
+                raise RunnerBlockedError(
+                    "Passing final plan-check attempt is unavailable"
+                ) from error
+            if (
+                final_check_record["run_id"] != request.run_id
+                or final_check_record["attempt_id"] != event.attempt_id
+            ):
+                raise RunnerBlockedError(
+                    "Final plan-check event differs from its attempt record"
+                )
+            for cumulative_attempt_id in final_check_record["cumulative_attempt_ids"]:
+                register_attempt(
+                    cumulative_attempt_id,
+                    "cumulative-check-receipt",
+                )
+
+        try:
+            _validate_decision_lifecycle(
+                events,
+                request.run_id,
+                self.policy.runner_id,
+            )
+        except DecisionError as error:
+            raise RunnerBlockedError("Run lifecycle history is invalid") from error
+
         for event in events:
             if event.event_type == "review_recorded":
                 if len(event.evidence) != 2:
@@ -5054,7 +5989,7 @@ class Runner:
                 dispute_reviewer_session_ids.add(reviewer_session)
                 dispute_attempt_ids.add(event.attempt_id)
         for accepted_index, accepted_event in accepted_events:
-            binding, _ = self._accepted_event_binding(accepted_event)
+            binding, accepted_document = self._accepted_event_binding(accepted_event)
             step_index = step_indexes.get(binding.step_id)
             if step_index is None:
                 raise RunnerBlockedError("Accepted step is outside the confirmed plan")
@@ -5069,6 +6004,171 @@ class Runner:
             source_session_id, source_scope, source_candidate, _ = (
                 self._coder_session_binding(source_handbacks[-1])
             )
+            source_coder_attempt_id = source_handbacks[-1].attempt_id
+            if source_coder_attempt_id is None:
+                raise RunnerBlockedError(
+                    "Accepted coder handback has no attempt identifier"
+                )
+            review_digest = accepted_document.get("review_digest")
+            accepted_review_event = (
+                review_event_by_digest.get(review_digest)
+                if isinstance(review_digest, str)
+                else None
+            )
+            if (
+                accepted_review_event is None
+                or accepted_review_event.attempt_id is None
+            ):
+                raise RunnerBlockedError(
+                    "Accepted review has no retained attempt identity"
+                )
+            review_index = accepted_review_event.version - 1
+            review_envelope = review_envelopes.get(review_digest)
+            if review_envelope is None:
+                raise RunnerBlockedError("Accepted review has no retained envelope")
+
+            if step_index == 0:
+                lifecycle_start_index = 0
+            else:
+                previous_step_id = items[step_index - 1].id
+                prior_handovers = [
+                    index
+                    for index, event in enumerate(events[:review_index])
+                    if event.event_type == "handover_confirmed"
+                    and self._event_step_id(event) == previous_step_id
+                ]
+                if len(prior_handovers) != 1:
+                    raise RunnerBlockedError(
+                        "Accepted step has no unique prior handover boundary"
+                    )
+                lifecycle_start_index = prior_handovers[0] + 1
+
+            evaluation_indexes: list[int] = []
+            for index in range(lifecycle_start_index, review_index):
+                event = events[index]
+                if event.event_type != "evaluation_started":
+                    continue
+                try:
+                    event_binding = _evaluation_binding(self.artifacts, event)
+                except DecisionError as error:
+                    raise RunnerBlockedError(
+                        "Accepted evaluation lifecycle is malformed"
+                    ) from error
+                if event_binding == binding:
+                    evaluation_indexes.append(index)
+            if len(evaluation_indexes) != 1:
+                raise RunnerBlockedError(
+                    "Accepted step has no unique evaluation lifecycle"
+                )
+            try:
+                lifecycle = _validate_accepted_step_coder_lifecycle(
+                    self.artifacts,
+                    events,
+                    start_index=lifecycle_start_index,
+                    evaluation_index=evaluation_indexes[0],
+                    review_index=review_index,
+                    binding=binding,
+                    review=review_envelope,
+                )
+            except FinalReportError as error:
+                raise RunnerBlockedError(
+                    "Accepted coder lifecycle is invalid"
+                ) from error
+
+            attestation_reference = accepted_document.get(
+                "cumulative_attestation_digest"
+            )
+            if not isinstance(attestation_reference, str):
+                raise RunnerBlockedError(
+                    "Accepted decision has no cumulative-check attestation"
+                )
+            try:
+                cumulative_checks = validate_persisted_cumulative_checks(
+                    self.artifacts,
+                    binding,
+                    confirmed,
+                    tuple(item.id for item in items[:step_index]),
+                    attestation_reference,
+                    (),
+                    accepted_evidence_references=tuple(
+                        accepted_document.get("evidence_references", ())
+                    ),
+                    check_event_evidence_references=(
+                        lifecycle.check_evidence_references
+                    ),
+                    audit_attempt_ids=tuple(
+                        event.attempt_id
+                        for event in events
+                        if event.attempt_id is not None
+                    ),
+                )
+            except (
+                AcceptanceBlockedError,
+                DecisionError,
+                OSError,
+                RuntimeError,
+                TypeError,
+                ValueError,
+            ) as error:
+                raise RunnerBlockedError(
+                    "Accepted cumulative check receipts cannot be reproduced"
+                ) from error
+            for receipt_attempt_id in cumulative_checks["attempt_ids"]:
+                if not isinstance(receipt_attempt_id, str):
+                    raise RunnerBlockedError(
+                        "Cumulative check receipt attempt identity is malformed"
+                    )
+                register_attempt(
+                    receipt_attempt_id,
+                    "cumulative-check-receipt",
+                )
+
+            handback_event = source_handbacks[-1]
+            handback_index = handback_event.version - 1
+            latest_handback_action = handback_index
+            for index in range(handback_index + 1, review_index):
+                event = events[index]
+                if (
+                    event.event_type == "coder_handback_reused"
+                    and event.attempt_id == source_coder_attempt_id
+                    and self._event_step_id(event) == binding.step_id
+                    and event.evidence == handback_event.evidence
+                ):
+                    latest_handback_action = index
+
+            self_review_events = [
+                event
+                for event in events[latest_handback_action + 1 : review_index]
+                if event.event_type == "self_review_clear"
+                and self._event_step_id(event) == binding.step_id
+                and handback_event.evidence
+                and handback_event.evidence[0] in event.evidence
+            ]
+            if self_review_events:
+                self_review_event = self_review_events[-1]
+                if self_review_event.attempt_id is None:
+                    raise RunnerBlockedError(
+                        "Accepted self-review has no retained attempt identity"
+                    )
+                self_review_record_reference = (
+                    self_review_event.evidence[-1]
+                    if self_review_event.evidence
+                    else None
+                )
+                if self_review_record_reference is not None:
+                    checks_events = [
+                        event
+                        for event in events[self_review_event.version : review_index]
+                        if event.event_type == "checks_passed"
+                        and self._event_step_id(event) == binding.step_id
+                        and self_review_record_reference in event.evidence
+                    ]
+                    if checks_events:
+                        checks_event = checks_events[-1]
+                        if checks_event.attempt_id is None:
+                            raise RunnerBlockedError(
+                                "Accepted checks have no retained attempt identity"
+                            )
             prior_step = accepted_session_steps.get(source_session_id)
             if prior_step is not None and prior_step != binding.step_id:
                 raise RunnerBlockedError(
@@ -5099,39 +6199,78 @@ class Runner:
                     raise RunnerBlockedError("A final step must not have a handover")
                 continue
 
-            handover_index = accepted_index + 1
-            if (
-                handover_index >= len(events)
-                or events[handover_index].event_type != "handover_confirmed"
-            ):
-                raise RunnerBlockedError(
-                    "An accepted step has no immediately verified handover"
-                )
             next_step_id = items[next_index].id
+            next_acceptance = next(
+                (
+                    index
+                    for index, event in accepted_events
+                    if index > accepted_index
+                    and self._accepted_event_binding(event)[0].step_id == next_step_id
+                ),
+                None,
+            )
             if next_step_id == request.step_id:
                 recipient_scope = request.coder_scope
+            elif (
+                binding.step_id == request.step_id
+                and request.next_step_id == next_step_id
+                and request.handover_scope is not None
+            ):
+                recipient_scope = request.handover_scope
             else:
-                next_acceptance = next(
-                    (
-                        index
-                        for index, event in accepted_events
-                        if index > handover_index
-                        and self._accepted_event_binding(event)[0].step_id
-                        == next_step_id
-                    ),
-                    None,
+                next_handbacks_before_acceptance = [
+                    event
+                    for event in events[accepted_index + 1 : next_acceptance]
+                    if event.event_type == "coder_handback"
+                    and self._event_step_id(event) == next_step_id
+                ]
+                if not next_handbacks_before_acceptance:
+                    raise RunnerBlockedError(
+                        "The next coder handback for a retained handover is missing"
+                    )
+                recipient_scope = self._coder_session_binding(
+                    next_handbacks_before_acceptance[0]
+                )[1]
+            try:
+                handover_index = _handover_event_after_acceptance(
+                    self.artifacts,
+                    events,
+                    accepted_event,
+                    binding,
+                    runner_id=self.policy.runner_id,
+                    coder_attempt_id=source_coder_attempt_id,
+                    coder_session_id=source_session_id,
+                    coder_scope=source_scope,
+                    policy=self.policy,
+                    next_step_id=next_step_id,
+                    recipient_scope=recipient_scope,
+                    allow_pending=(binding.step_id == allow_pending_handover_step),
                 )
+            except FinalReportError as error:
+                raise RunnerBlockedError(
+                    "Accepted handover recovery history is invalid"
+                ) from error
+            if handover_index is None:
+                continue
+            if next_step_id != request.step_id and next_acceptance is not None:
                 next_handbacks = [
                     event
                     for event in events[handover_index + 1 : next_acceptance]
                     if event.event_type == "coder_handback"
                     and self._event_step_id(event) == next_step_id
                 ]
-                if not next_handbacks:
+                if (
+                    not next_handbacks
+                    or self._coder_session_binding(next_handbacks[0])[1]
+                    != recipient_scope
+                ):
                     raise RunnerBlockedError(
-                        "The next coder handback for a retained handover is missing"
+                        "The next coder handback differs from its handover"
                     )
-                recipient_scope = self._coder_session_binding(next_handbacks[0])[1]
+            recovered_handover = any(
+                event.event_type == "run_resumed" and event.stage == "step_accepted"
+                for event in events[accepted_index + 1 : handover_index]
+            )
             self._verify_handover_event(
                 request,
                 confirmed,
@@ -5142,6 +6281,7 @@ class Runner:
                 items[next_index].id,
                 recipient_scope,
                 events[handover_index],
+                require_attempt_record=recovered_handover,
             )
             handled_handover_indexes.add(handover_index)
 
@@ -5188,6 +6328,8 @@ class Runner:
         next_step_id: str,
         recipient_scope: SessionScope,
         handover_event: AuditEvent,
+        *,
+        require_attempt_record: bool = False,
     ) -> None:
         """Verify packet, receipt, and every accepted-step handover binding."""
         if (
@@ -5196,7 +6338,11 @@ class Runner:
             or handover_event.actor != self.policy.runner_id
             or handover_event.stage != "step_accepted"
             or self._event_step_id(handover_event) != binding.step_id
-            or len(handover_event.evidence) != 4
+            or (
+                len(handover_event.evidence) != 5
+                if require_attempt_record
+                else len(handover_event.evidence) not in {4, 5}
+            )
             or handover_event.evidence[2] != binding.candidate_digest
             or handover_event.attempt_id is None
         ):
@@ -5271,6 +6417,389 @@ class Runner:
             payload.get(name) != value for name, value in expected_payload.items()
         ):
             raise RunnerBlockedError("Handover payload differs from its acceptance")
+        if len(handover_event.evidence) == 5:
+            attempt_record = self._read_runner_record(
+                handover_event.evidence[4],
+                label="Handover attempt record",
+                expected_format="peach-runner-handover-attempt-1",
+                expected_fields={
+                    "format",
+                    "run_id",
+                    "step_id",
+                    "attempt_id",
+                    "plan_digest",
+                    "execution_revision",
+                    "workspace_identity_digest",
+                    "decision_digest",
+                    "candidate_digest",
+                    "source_session_id",
+                    "source_scope",
+                    "recipient_scope",
+                    "preflight_reference",
+                    "packet_digest",
+                    "receipt_digest",
+                },
+            )
+            if (
+                attempt_record["run_id"] != request.run_id
+                or attempt_record["step_id"] != binding.step_id
+                or attempt_record["attempt_id"] != handover_event.attempt_id
+                or attempt_record["plan_digest"] != binding.plan_digest
+                or attempt_record["execution_revision"] != binding.execution_revision
+                or attempt_record["workspace_identity_digest"]
+                != binding.workspace_identity_digest
+                or attempt_record["decision_digest"] != accepted_event.evidence[0]
+                or attempt_record["candidate_digest"] != binding.candidate_digest
+                or attempt_record["source_session_id"] != source_session_id
+                or attempt_record["source_scope"] != asdict(source_scope)
+                or attempt_record["recipient_scope"] != asdict(recipient_scope)
+                or attempt_record["preflight_reference"] != handover_event.evidence[3]
+                or attempt_record["packet_digest"] != handover_event.evidence[0]
+                or attempt_record["receipt_digest"] != handover_event.evidence[1]
+            ):
+                raise RunnerBlockedError(
+                    "Handover attempt record differs from its commit event"
+                )
+
+    def _load_retained_handover_attempt(
+        self,
+        request: StepRunRequest,
+        binding: EvaluationBinding,
+        decision: StepDecisionResult,
+        handback: CoderHandback,
+        checkpoint: dict[str, object],
+    ) -> _RetainedHandoverAttempt | None:
+        """Reopen exact published output when only handover commit needs retry."""
+        attempt_id = checkpoint["attempt_id"]
+        evidence_references = checkpoint["evidence_references"]
+        if not isinstance(attempt_id, str) or not isinstance(evidence_references, list):
+            raise RunnerBlockedError("Handover checkpoint bindings are malformed")
+
+        matching_references: list[str] = []
+        packet_references: list[str] = []
+        receipt_references: list[str] = []
+        preflight_references: list[str] = []
+        for reference in evidence_references:
+            if (
+                not isinstance(reference, str)
+                or _DIGEST_RE.fullmatch(reference) is None
+            ):
+                raise RunnerBlockedError("Handover checkpoint evidence is malformed")
+            try:
+                content = self.artifacts.read(reference)
+            except (OSError, RuntimeError, TypeError, ValueError) as error:
+                raise RunnerBlockedError(
+                    "Handover checkpoint evidence is unavailable"
+                ) from error
+            try:
+                document = json.loads(content)
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                continue
+            if (
+                isinstance(document, dict)
+                and document.get("format") == "peach-runner-handover-attempt-1"
+                and document.get("attempt_id") == attempt_id
+            ):
+                matching_references.append(reference)
+            elif (
+                isinstance(document, dict)
+                and document.get("format") == "peach-handover-packet-1"
+            ):
+                packet_references.append(reference)
+            elif (
+                isinstance(document, dict)
+                and document.get("format") == "peach-handover-receipt-1"
+            ):
+                receipt_references.append(reference)
+            elif (
+                isinstance(document, dict)
+                and document.get("format") == "peach-runner-session-preflight-1"
+                and document.get("run_id") == request.run_id
+                and document.get("step_id") == request.step_id
+                and document.get("attempt_id") == attempt_id
+                and document.get("phase") == "handover"
+            ):
+                preflight_references.append(reference)
+
+        if len(matching_references) > 1:
+            raise RunnerBlockedError(
+                "Handover checkpoint has ambiguous retained attempt records"
+            )
+        if matching_references:
+            attempt_record_reference: str | None = matching_references[0]
+            attempt_record = self._read_runner_record(
+                attempt_record_reference,
+                label="Retained handover attempt",
+                expected_format="peach-runner-handover-attempt-1",
+                expected_fields={
+                    "format",
+                    "run_id",
+                    "step_id",
+                    "attempt_id",
+                    "plan_digest",
+                    "execution_revision",
+                    "workspace_identity_digest",
+                    "decision_digest",
+                    "candidate_digest",
+                    "source_session_id",
+                    "source_scope",
+                    "recipient_scope",
+                    "preflight_reference",
+                    "packet_digest",
+                    "receipt_digest",
+                },
+            )
+            preflight_reference = attempt_record["preflight_reference"]
+            packet_digest = attempt_record["packet_digest"]
+            receipt_digest = attempt_record["receipt_digest"]
+            if (
+                attempt_record["run_id"] != request.run_id
+                or attempt_record["step_id"] != request.step_id
+                or attempt_record["plan_digest"] != binding.plan_digest
+                or attempt_record["execution_revision"] != binding.execution_revision
+                or attempt_record["workspace_identity_digest"]
+                != binding.workspace_identity_digest
+                or attempt_record["decision_digest"] != decision.record_digest
+                or attempt_record["candidate_digest"] != binding.candidate_digest
+                or attempt_record["source_session_id"]
+                != handback.session.native_session_id
+                or attempt_record["source_scope"] != asdict(handback.session.scope)
+                or attempt_record["recipient_scope"] != asdict(request.handover_scope)
+                or not isinstance(preflight_reference, str)
+                or not isinstance(packet_digest, str)
+                or not isinstance(receipt_digest, str)
+                or any(
+                    reference not in evidence_references
+                    for reference in (
+                        attempt_record_reference,
+                        preflight_reference,
+                        packet_digest,
+                        receipt_digest,
+                    )
+                )
+            ):
+                raise RunnerBlockedError(
+                    "Retained handover attempt differs from accepted decision bindings"
+                )
+        else:
+            # A packet without a matching receiver receipt is not a complete
+            # retained handover. Keep the established retry behavior for that
+            # case; only a complete packet/receipt pair can prove that the
+            # provider returned and let us rebuild a missing attempt envelope.
+            if not packet_references or not receipt_references:
+                return None
+            if (
+                len(packet_references) != 1
+                or len(receipt_references) != 1
+                or len(preflight_references) != 1
+            ):
+                raise RunnerBlockedError(
+                    "Retained handover outputs have no unique attempt bindings"
+                )
+            # The packet and receipt are durable proof that the provider
+            # returned. Reconstruct the missing envelope from those records;
+            # never call the provider again just because envelope publication
+            # failed after output retention.
+            attempt_record_reference = None
+            preflight_reference = preflight_references[0]
+            packet_digest = packet_references[0]
+            receipt_digest = receipt_references[0]
+
+        self._verify_session_preflight_reference(
+            preflight_reference,
+            request_run_id=request.run_id,
+            request_step_id=request.step_id,
+            attempt_id=attempt_id,
+            session_id=handback.session.native_session_id,
+            scope=handback.session.scope,
+            allowed_phases={"handover"},
+        )
+        packet_document = self._read_runner_record(
+            packet_digest,
+            label="Retained handover packet",
+            expected_format="peach-handover-packet-1",
+            expected_fields={"format", "packet"},
+        )
+        receipt_document = self._read_runner_record(
+            receipt_digest,
+            label="Retained handover receipt",
+            expected_format="peach-handover-receipt-1",
+            expected_fields={"format", "receipt"},
+        )
+        raw_packet = packet_document["packet"]
+        raw_receipt = receipt_document["receipt"]
+        if (
+            not isinstance(raw_packet, dict)
+            or set(raw_packet) != set(HandoverPacket.__dataclass_fields__)
+            or not isinstance(raw_receipt, dict)
+            or set(raw_receipt) != set(HandoverReceipt.__dataclass_fields__)
+        ):
+            raise RunnerBlockedError("Retained handover output is malformed")
+        packet_data = dict(raw_packet)
+        packet_data["source_scope"] = self._decode_session_scope(
+            packet_data["source_scope"], "Retained handover source"
+        )
+        packet_data["recipient_scope"] = self._decode_session_scope(
+            packet_data["recipient_scope"], "Retained handover recipient"
+        )
+        receipt_data = dict(raw_receipt)
+        receipt_data["recipient_scope"] = self._decode_session_scope(
+            receipt_data["recipient_scope"], "Retained receipt recipient"
+        )
+        try:
+            packet = HandoverPacket(**packet_data)
+            receipt = HandoverReceipt(**receipt_data)
+            verify_handover_receipt(packet, receipt, request.handover_scope)
+            self.artifacts.verify(receipt.evidence_reference)
+        except (
+            SessionContractError,
+            OSError,
+            RuntimeError,
+            TypeError,
+            ValueError,
+        ) as error:
+            raise RunnerBlockedError("Retained handover receipt is invalid") from error
+        payload = _json_object(packet.payload_json.encode("utf-8"), "Handover payload")
+        expected_payload = {
+            "run_id": request.run_id,
+            "source_step_id": request.step_id,
+            "next_step_id": request.next_step_id,
+            "plan_digest": request.plan_digest,
+            "candidate_digest": binding.candidate_digest,
+            "decision_digest": decision.record_digest,
+        }
+        if (
+            packet.source_session_id != handback.session.native_session_id
+            or packet.source_scope != handback.session.scope
+            or packet.recipient_scope != request.handover_scope
+            or packet.candidate_digest != binding.candidate_digest
+            or any(
+                payload.get(name) != value for name, value in expected_payload.items()
+            )
+        ):
+            raise RunnerBlockedError(
+                "Retained handover packet differs from the accepted decision"
+            )
+        return _RetainedHandoverAttempt(
+            attempt_id=attempt_id,
+            preflight_reference=preflight_reference,
+            packet_digest=packet_digest,
+            receipt_digest=receipt_digest,
+            attempt_record_reference=attempt_record_reference,
+            output=HandoverOutput(packet=packet, receipt=receipt),
+        )
+
+    def _resume_accepted_handover(
+        self,
+        request: StepRunRequest,
+        confirmed: ConfirmedPlan,
+        recovery: _AuthorizedResume,
+    ) -> StepRunResult:
+        """Finish one authorized handover without repeating accepted work."""
+        if (
+            recovery.active_stage != "step_accepted"
+            or recovery.action != "retry"
+            or recovery.handback is None
+        ):
+            raise RunnerBlockedError("Accepted handover recovery is incomplete")
+        try:
+            binding, review, decision = load_accepted_step_result(
+                self.artifacts,
+                self.state,
+                run_id=request.run_id,
+                step_id=request.step_id,
+                plan_digest=request.plan_digest,
+                runner_id=self.policy.runner_id,
+            )
+        except PlanReconciliationRequired as error:
+            raise self._pause_for_plan_drift(
+                request,
+                error,
+                handback=recovery.handback,
+                finding_ids=(),
+                evidence_references=recovery.evidence_references,
+                attempt_id=recovery.attempt_id,
+            ) from error
+        except DecisionError as error:
+            raise RunnerBlockedError(
+                "Accepted handover cannot replay its decision"
+            ) from error
+        if (
+            binding.step_id != request.step_id
+            or binding.execution_revision != request.execution_revision
+            or binding.check_contract_digest != request.check_contract_digest
+            or binding.workspace_identity_digest != request.workspace_identity_digest
+            or not self._plan_digest_in_lineage(confirmed, binding.plan_digest)
+        ):
+            raise RunnerBlockedError(
+                "Accepted handover differs from the recovery request"
+            )
+
+        handback, _handback_event = self._load_final_accepted_handback(
+            request,
+            binding,
+            review,
+            self.state.audit_events(request.run_id),
+        )
+        if (
+            handback.attempt_id != recovery.handback.attempt_id
+            or handback.candidate_digest != recovery.handback.candidate_digest
+            or handback.session != recovery.handback.session
+            or binding.candidate_digest != handback.candidate_digest
+            or recovery.candidate_digest != binding.candidate_digest
+        ):
+            raise RunnerBlockedError(
+                "Accepted handover recovery differs from its retained handback"
+            )
+        checkpoint = self._load_recovery_checkpoint(recovery.checkpoint_digest)
+        if (
+            checkpoint["active_stage"] != "step_accepted"
+            or checkpoint["run_id"] != request.run_id
+            or checkpoint["step_id"] != request.step_id
+            or checkpoint["candidate_digest"] != binding.candidate_digest
+        ):
+            raise RunnerBlockedError(
+                "Accepted handover checkpoint differs from the decision"
+            )
+        retained_attempt = self._load_retained_handover_attempt(
+            request,
+            binding,
+            decision,
+            handback,
+            checkpoint,
+        )
+        handover_digest, receipt_digest = self._handover(
+            request,
+            handback,
+            decision,
+            evidence_references=tuple(
+                dict.fromkeys(
+                    (
+                        *recovery.evidence_references,
+                        binding.candidate_digest,
+                        review.digest,
+                        decision.record_digest,
+                        *decision.event.evidence,
+                    )
+                )
+            ),
+            retained_attempt=retained_attempt,
+            attempt_id_override=recovery.handover_attempt_id,
+        )
+        if handover_digest is None or receipt_digest is None:
+            raise RunnerBlockedError(
+                "Accepted handover recovery did not retain its receipt"
+            )
+        return StepRunResult(
+            binding=binding,
+            review=review,
+            decision=decision,
+            handover_digest=handover_digest,
+            receipt_digest=receipt_digest,
+            review_count=0,
+            repair_count=0,
+            replayed=True,
+        )
 
     def _replay_accepted_final_step(self, request: StepRunRequest) -> StepRunResult:
         """Return an existing final acceptance without launching any role."""
@@ -5597,6 +7126,7 @@ class Runner:
         candidate_digest: str | None = None,
         additional_evidence_references: tuple[str, ...] = (),
         candidate_recheck: Callable[[], None] | None = None,
+        plan_drift_evidence: Callable[[object], tuple[str, ...]] | None = None,
     ) -> _Result:
         """Run one serialized operation and checkpoint uncertain exits.
 
@@ -5648,7 +7178,12 @@ class Runner:
                 )
             if isinstance(selected_preflight_reference, str):
                 evidence_references.append(selected_preflight_reference)
-            evidence_references.extend(self._attempt_output_evidence(result))
+            output_references = (
+                plan_drift_evidence(result)
+                if plan_drift_evidence is not None
+                else self._verified_attempt_output_evidence(result)
+            )
+            evidence_references.extend(output_references)
             output_handback = result if isinstance(result, CoderHandback) else handback
             output_candidate_digest = (
                 result.candidate_digest
@@ -5822,6 +7357,80 @@ class Runner:
             )
         )
 
+    def _verified_evidence_references(
+        self, references: tuple[str, ...]
+    ) -> tuple[str, ...]:
+        """Return unique artifact references whose bytes are present and valid.
+
+        Checkpoint transitions verify every evidence digest before changing run
+        state. Adapter-provided references and checkpoint fields must be
+        checked before they reach that durable boundary, so an unavailable
+        reference cannot replace a more useful source-linked checkpoint with
+        a generic artifact error.
+        """
+        verified: list[str] = []
+        for reference in references:
+            if (
+                not isinstance(reference, str)
+                or _DIGEST_RE.fullmatch(reference) is None
+            ):
+                continue
+            try:
+                self.artifacts.verify(reference)
+            except (OSError, RuntimeError, TypeError, ValueError):
+                continue
+            verified.append(reference)
+        return tuple(dict.fromkeys(verified))
+
+    def _verified_checkpoint_candidate_digest(
+        self, request: StepRunRequest, candidate_digest: str | None
+    ) -> str | None:
+        """Return a complete candidate seal bound to this request's workspace.
+
+        Checkpoint evidence can include ordinary artifacts whose bytes are
+        available in the artifact store. That availability alone does not
+        establish candidate identity. Reopen the seal and check its authorized
+        uses and workspace identity before retaining it. Do not require source
+        freshness here: a held checkpoint must preserve the last sealed
+        candidate when workspace drift is the reason for pausing. Active use
+        still rechecks freshness before a role can inspect or modify the tree.
+        """
+        if (
+            not isinstance(candidate_digest, str)
+            or _DIGEST_RE.fullmatch(candidate_digest) is None
+        ):
+            return None
+        try:
+            seal = inspect_candidate_seal(self.artifacts, candidate_digest)
+            workspace_digest = workspace_identity_digest(self.workspace)
+            if (
+                not {"review", "test"}.issubset(seal.authorized_uses)
+                or seal.workspace_identity_digest != workspace_digest
+                or workspace_digest != request.workspace_identity_digest
+            ):
+                return None
+        except (
+            CandidateError,
+            WorkspaceError,
+            OSError,
+            RuntimeError,
+            TypeError,
+            ValueError,
+        ):
+            # An invalid candidate must not prevent preservation of other
+            # verified checkpoint lineage. The candidate claim is omitted.
+            return None
+        return candidate_digest
+
+    def _verified_attempt_output_evidence(self, result: object) -> tuple[str, ...]:
+        """Return only adapter-output references verified in the artifact store.
+
+        Keep output extraction separate from reference verification so the
+        same verifier can protect later checkpoint construction when a
+        handback is passed through more than one runner boundary.
+        """
+        return self._verified_evidence_references(self._attempt_output_evidence(result))
+
     def _commit_with_plan_drift_guard(
         self,
         request: StepRunRequest,
@@ -5842,47 +7451,67 @@ class Runner:
         If that final recheck detects drift it raises ``StaleDecisionError``;
         reconcile the source again here so genuine plan changes retain their
         structured preview and all evidence already available to the runner.
-        Other stale-decision causes continue through the ordinary error path.
+        When that error directly wraps a plan-source race, retry the operation
+        once so a proven presentation-only update can be carried forward by
+        the decision API. Other stale-decision causes keep the ordinary error
+        path, and a repeated race remains blocked after source reconciliation.
         """
+
+        def pause_for_plan_drift(
+            drift: PlanReconciliationRequired,
+            cause: StaleDecisionError,
+        ) -> NoReturn:
+            """Retain the current handback and evidence with source drift."""
+            raise self._pause_for_plan_drift(
+                request,
+                drift,
+                handback=handback,
+                finding_ids=finding_ids,
+                evidence_references=tuple(
+                    dict.fromkeys(
+                        (
+                            handback.evidence_reference,
+                            handback.candidate_digest,
+                            *evidence_references,
+                            *(
+                                (repair_context_reference,)
+                                if repair_context_reference is not None
+                                else ()
+                            ),
+                            *(
+                                self._repair_context_evidence_references(
+                                    repair_context_reference
+                                )
+                                if repair_context_reference is not None
+                                else ()
+                            ),
+                        )
+                    )
+                ),
+                attempt_id=attempt_id,
+                coder_session_id=coder_session_id,
+                reviewer_session_id=reviewer_session_id,
+                candidate_digest=handback.candidate_digest,
+                repair_context=repair_context,
+                repair_context_reference=repair_context_reference,
+            ) from cause
+
         try:
             return operation()
         except StaleDecisionError as error:
+            if isinstance(error.__cause__, PlanSourceChangedError):
+                try:
+                    return operation()
+                except StaleDecisionError as retry_error:
+                    try:
+                        self._assert_plan_source(request)
+                    except PlanReconciliationRequired as drift:
+                        pause_for_plan_drift(drift, retry_error)
+                    raise
             try:
                 self._assert_plan_source(request)
             except PlanReconciliationRequired as drift:
-                raise self._pause_for_plan_drift(
-                    request,
-                    drift,
-                    handback=handback,
-                    finding_ids=finding_ids,
-                    evidence_references=tuple(
-                        dict.fromkeys(
-                            (
-                                handback.evidence_reference,
-                                handback.candidate_digest,
-                                *evidence_references,
-                                *(
-                                    (repair_context_reference,)
-                                    if repair_context_reference is not None
-                                    else ()
-                                ),
-                                *(
-                                    self._repair_context_evidence_references(
-                                        repair_context_reference
-                                    )
-                                    if repair_context_reference is not None
-                                    else ()
-                                ),
-                            )
-                        )
-                    ),
-                    attempt_id=attempt_id,
-                    coder_session_id=coder_session_id,
-                    reviewer_session_id=reviewer_session_id,
-                    candidate_digest=handback.candidate_digest,
-                    repair_context=repair_context,
-                    repair_context_reference=repair_context_reference,
-                ) from error
+                pause_for_plan_drift(drift, error)
             raise
 
     @staticmethod
@@ -5931,24 +7560,7 @@ class Runner:
 
     def _repair_context_evidence_references(self, reference: str) -> tuple[str, ...]:
         """Reopen every prior evidence link retained by a repair context."""
-        document = self._read_runner_record(
-            reference,
-            label="Repair context",
-            expected_format="peach-runner-repair-context-1",
-            expected_fields={
-                "format",
-                "run_id",
-                "step_id",
-                "coder_attempt_id",
-                "coder_session_id",
-                "candidate_digest",
-                "coder_binding_reference",
-                "trigger",
-                "finding_ids",
-                "repair_context",
-                "evidence_references",
-            },
-        )
+        document = self._read_repair_context_record(reference)
         values = document.get("evidence_references")
         if (
             not isinstance(values, list)
@@ -6161,11 +7773,17 @@ class Runner:
         accepted_event = events[accepted_index]
         binding, _ = self._accepted_event_binding(accepted_event)
         evidence_references = list(accepted_event.evidence)
-        if (
-            accepted_index + 1 < len(events)
-            and events[accepted_index + 1].event_type == "handover_confirmed"
-        ):
-            evidence_references.extend(events[accepted_index + 1].evidence)
+        handover_event = next(
+            (
+                event
+                for event in events[accepted_index + 1 :]
+                if event.event_type == "handover_confirmed"
+                and self._event_step_id(event) == binding.step_id
+            ),
+            None,
+        )
+        if handover_event is not None:
+            evidence_references.extend(handover_event.evidence)
         evidence_references.append(binding.candidate_digest)
         try:
             self._assert_candidate_digest(binding.candidate_digest)
@@ -6822,6 +8440,8 @@ class Runner:
         decision: StepDecisionResult,
         *,
         evidence_references: tuple[str, ...],
+        retained_attempt: _RetainedHandoverAttempt | None = None,
+        attempt_id_override: str | None = None,
     ) -> tuple[str | None, str | None]:
         """Verify and durably retain the exact next-step handover receipt."""
         confirmed = load_confirmed_plan(self.artifacts, request.plan_digest)
@@ -6836,9 +8456,214 @@ class Runner:
             return None, None
         if request.handover_scope is None:
             raise RunnerBlockedError("The next-step handover scope is missing")
-        attempt_id = str(uuid.uuid4())
-        selected_session: SessionEvidence | None = None
-        preflight_reference: str | None = None
+        attempt_id = (
+            retained_attempt.attempt_id
+            if retained_attempt is not None
+            else attempt_id_override or str(uuid.uuid4())
+        )
+        selected_session: SessionEvidence | None = (
+            handback.session if retained_attempt is not None else None
+        )
+        preflight_reference: str | None = (
+            retained_attempt.preflight_reference
+            if retained_attempt is not None
+            else None
+        )
+        output: object = (
+            retained_attempt.output if retained_attempt is not None else None
+        )
+        packet_digest: str | None = (
+            retained_attempt.packet_digest if retained_attempt is not None else None
+        )
+        receipt_digest: str | None = (
+            retained_attempt.receipt_digest if retained_attempt is not None else None
+        )
+        attempt_record_reference: str | None = (
+            retained_attempt.attempt_record_reference
+            if retained_attempt is not None
+            else None
+        )
+        packet_publication_attempted = packet_digest is not None
+        receipt_publication_attempted = receipt_digest is not None
+        attempt_record_publication_attempted = attempt_record_reference is not None
+        packet_publication_retry_attempted = False
+        receipt_publication_retry_attempted = False
+        attempt_record_publication_retry_attempted = False
+        output_validated = False
+
+        def publish_packet_output(*, best_effort: bool = False) -> str | None:
+            """Publish the packet with one bounded checkpoint retry."""
+            nonlocal packet_digest, packet_publication_attempted
+            nonlocal packet_publication_retry_attempted
+            if packet_digest is not None:
+                return packet_digest
+            if not isinstance(output, HandoverOutput) or not isinstance(
+                output.packet, HandoverPacket
+            ):
+                return None
+            if packet_publication_attempted:
+                if not best_effort or packet_publication_retry_attempted:
+                    return None
+                packet_publication_retry_attempted = True
+            else:
+                packet_publication_attempted = True
+            try:
+                packet_digest = self.artifacts.publish(
+                    _canonical_json(
+                        {
+                            "format": "peach-handover-packet-1",
+                            "packet": asdict(output.packet),
+                        }
+                    )
+                )
+            except (OSError, RuntimeError, TypeError, ValueError):
+                if not best_effort:
+                    raise
+                return None
+            return packet_digest
+
+        def publish_receipt_output(*, best_effort: bool = False) -> str | None:
+            """Publish the receipt with one bounded checkpoint retry."""
+            nonlocal receipt_digest, receipt_publication_attempted
+            nonlocal receipt_publication_retry_attempted
+            if receipt_digest is not None:
+                return receipt_digest
+            if not isinstance(output, HandoverOutput) or not isinstance(
+                output.receipt, HandoverReceipt
+            ):
+                return None
+            if receipt_publication_attempted:
+                if not best_effort or receipt_publication_retry_attempted:
+                    return None
+                receipt_publication_retry_attempted = True
+            else:
+                receipt_publication_attempted = True
+            try:
+                receipt_digest = self.artifacts.publish(
+                    _canonical_json(
+                        {
+                            "format": "peach-handover-receipt-1",
+                            "receipt": asdict(output.receipt),
+                        }
+                    )
+                )
+            except (OSError, RuntimeError, TypeError, ValueError):
+                if not best_effort:
+                    raise
+                return None
+            return receipt_digest
+
+        def persist_attempt_record(*, best_effort: bool = False) -> str | None:
+            """Bind published outputs to this accepted handover attempt."""
+            nonlocal attempt_record_reference, attempt_record_publication_attempted
+            nonlocal attempt_record_publication_retry_attempted
+            if attempt_record_reference is not None:
+                return attempt_record_reference
+            if attempt_record_publication_attempted:
+                if not best_effort or attempt_record_publication_retry_attempted:
+                    return None
+                attempt_record_publication_retry_attempted = True
+            else:
+                attempt_record_publication_attempted = True
+            if (
+                selected_session is None
+                or preflight_reference is None
+                or packet_digest is None
+                or receipt_digest is None
+            ):
+                raise RunnerBlockedError(
+                    "Handover attempt record is missing its durable bindings"
+                )
+            try:
+                attempt_record_reference = self.artifacts.publish(
+                    _canonical_json(
+                        {
+                            "format": "peach-runner-handover-attempt-1",
+                            "run_id": request.run_id,
+                            "step_id": request.step_id,
+                            "attempt_id": attempt_id,
+                            "plan_digest": request.plan_digest,
+                            "execution_revision": request.execution_revision,
+                            "workspace_identity_digest": request.workspace_identity_digest,
+                            "decision_digest": decision.record_digest,
+                            "candidate_digest": handback.candidate_digest,
+                            "source_session_id": selected_session.native_session_id,
+                            "source_scope": asdict(selected_session.scope),
+                            "recipient_scope": asdict(request.handover_scope),
+                            "preflight_reference": preflight_reference,
+                            "packet_digest": packet_digest,
+                            "receipt_digest": receipt_digest,
+                        }
+                    )
+                )
+            except (OSError, RuntimeError, TypeError, ValueError):
+                if not best_effort:
+                    raise
+                return None
+            return attempt_record_reference
+
+        def handover_evidence_references() -> tuple[str, ...]:
+            """Return accepted, preflight, and any safely retained output evidence."""
+            receipt_evidence: tuple[str, ...] = ()
+            if isinstance(output, HandoverOutput) and isinstance(
+                output.receipt, HandoverReceipt
+            ):
+                receipt_evidence = self._verified_evidence_references(
+                    (output.receipt.evidence_reference,)
+                )
+            if isinstance(output, HandoverOutput):
+                publish_packet_output(best_effort=True)
+                publish_receipt_output(best_effort=True)
+            attempt_references: tuple[str, ...] = ()
+            if (
+                output_validated
+                and packet_digest is not None
+                and receipt_digest is not None
+            ):
+                attempt_reference = persist_attempt_record(best_effort=True)
+                if attempt_reference is not None:
+                    attempt_references = (attempt_reference,)
+            return tuple(
+                dict.fromkeys(
+                    reference
+                    for reference in (
+                        *evidence_references,
+                        handback.evidence_reference,
+                        handback.candidate_digest,
+                        decision.record_digest,
+                        *decision.event.evidence,
+                        preflight_reference,
+                        *receipt_evidence,
+                        *((packet_digest,) if packet_digest is not None else ()),
+                        *((receipt_digest,) if receipt_digest is not None else ()),
+                        *attempt_references,
+                    )
+                    if isinstance(reference, str)
+                    and _DIGEST_RE.fullmatch(reference) is not None
+                )
+            )
+
+        def retain_handover_failure(error: BaseException) -> NoReturn:
+            """Checkpoint post-invoke failures against this handover attempt."""
+            raise self._pause(
+                request,
+                reason=(
+                    f"Handover attempt {attempt_id} failed after adapter return "
+                    f"({type(error).__name__})"
+                ),
+                handback=handback,
+                finding_ids=(),
+                evidence_references=handover_evidence_references(),
+                attempt_id=attempt_id,
+                held_stage="blocked",
+                failure=error,
+                coder_session_id=(
+                    selected_session.native_session_id
+                    if selected_session is not None
+                    else None
+                ),
+                candidate_digest=handback.candidate_digest,
+            ) from error
 
         def handover_in_existing_session() -> HandoverOutput:
             """Preflight the accepted coder session before its handover turn."""
@@ -6869,109 +8694,267 @@ class Runner:
                 attempt_id,
             )
 
-        output = self._invoke(
-            request,
-            "handover",
-            attempt_id,
-            handover_in_existing_session,
-            handback=handback,
-            finding_ids=(),
-            preflight_reference=lambda: preflight_reference,
-            current_coder_session_id=lambda: (
-                selected_session.native_session_id
-                if selected_session is not None
-                else None
-            ),
-            additional_evidence_references=evidence_references,
-        )
-        # Handover generation runs in the accepted coder session. Recheck the
-        # accepted snapshot before allowing the receiver to advance.
-        self._assert_candidate(handback)
-        if output is None:
-            raise ProviderOutputError("handover", output_state="not_returned")
-        if not isinstance(output, HandoverOutput):
-            raise ProviderOutputError("handover", output_state="malformed")
-        packet = output.packet
-        if output.receipt is None:
-            raise ProviderOutputError("handover_receipt", output_state="not_returned")
-        try:
-            verify_handover_receipt(packet, output.receipt, request.handover_scope)
-        except SessionContractError as error:
-            raise ProviderOutputError(
-                "handover_receipt", output_state="malformed"
-            ) from error
-        self.artifacts.verify(output.receipt.evidence_reference)
-        payload = json.loads(packet.payload_json)
-        expected_payload = {
-            "run_id": request.run_id,
-            "source_step_id": request.step_id,
-            "next_step_id": request.next_step_id,
-            "plan_digest": request.plan_digest,
-            "candidate_digest": handback.candidate_digest,
-            "decision_digest": decision.record_digest,
-        }
-        if (
-            selected_session is None
-            or preflight_reference is None
-            or selected_session.native_session_id != handback.session.native_session_id
-            or selected_session.scope != handback.session.scope
-            or packet.candidate_digest != handback.candidate_digest
-            or packet.source_session_id != handback.session.native_session_id
-            or packet.source_scope != request.coder_scope
-            or packet.recipient_scope != request.handover_scope
-            or not isinstance(payload, dict)
-            or any(
-                payload.get(name) != value for name, value in expected_payload.items()
+        def retain_returned_handover_output(result: object) -> tuple[str, ...]:
+            """Seal a returned handover output before plan-drift checkpointing."""
+            nonlocal output
+            if not isinstance(result, HandoverOutput):
+                return ()
+            output = result
+            references: list[str] = []
+            packet_reference = publish_packet_output(best_effort=True)
+            receipt_reference = publish_receipt_output(best_effort=True)
+            if packet_reference is not None:
+                references.append(packet_reference)
+            if receipt_reference is not None:
+                references.append(receipt_reference)
+            if isinstance(result.receipt, HandoverReceipt):
+                references.append(result.receipt.evidence_reference)
+            if packet_reference is not None and receipt_reference is not None:
+                attempt_reference = persist_attempt_record(best_effort=True)
+                if attempt_reference is not None:
+                    references.append(attempt_reference)
+            return self._verified_evidence_references(tuple(references))
+
+        if retained_attempt is None:
+            output = self._invoke(
+                request,
+                "handover",
+                attempt_id,
+                handover_in_existing_session,
+                handback=handback,
+                finding_ids=(),
+                preflight_reference=lambda: preflight_reference,
+                current_coder_session_id=lambda: (
+                    selected_session.native_session_id
+                    if selected_session is not None
+                    else None
+                ),
+                additional_evidence_references=evidence_references,
+                plan_drift_evidence=retain_returned_handover_output,
             )
-        ):
-            raise RunnerBlockedError("Handover does not match the accepted step")
-        packet_digest = self.artifacts.publish(
-            _canonical_json(
-                {"format": "peach-handover-packet-1", "packet": asdict(packet)}
+        else:
+            self._verify_session_preflight_reference(
+                retained_attempt.preflight_reference,
+                request_run_id=request.run_id,
+                request_step_id=request.step_id,
+                attempt_id=attempt_id,
+                session_id=handback.session.native_session_id,
+                scope=handback.session.scope,
+                allowed_phases={"handover"},
             )
-        )
-        receipt_digest = self.artifacts.publish(
-            _canonical_json(
-                {
-                    "format": "peach-handover-receipt-1",
-                    "receipt": asdict(output.receipt),
-                }
-            )
-        )
-        try:
+            self._assert_candidate(handback)
             self._assert_plan_source(request)
-        except PlanReconciliationRequired as error:
+        try:
+            # Handover generation runs in the accepted coder session. Recheck
+            # the accepted snapshot before allowing the receiver to advance.
+            self._assert_candidate(handback)
+            if output is None:
+                raise ProviderOutputError("handover", output_state="not_returned")
+            if not isinstance(output, HandoverOutput):
+                raise ProviderOutputError("handover", output_state="malformed")
+            packet = output.packet
+            if output.receipt is None:
+                raise ProviderOutputError(
+                    "handover_receipt", output_state="not_returned"
+                )
+            try:
+                verify_handover_receipt(packet, output.receipt, request.handover_scope)
+            except SessionContractError as error:
+                raise ProviderOutputError(
+                    "handover_receipt", output_state="malformed"
+                ) from error
+            self.artifacts.verify(output.receipt.evidence_reference)
+            payload = json.loads(packet.payload_json)
+            expected_payload = {
+                "run_id": request.run_id,
+                "source_step_id": request.step_id,
+                "next_step_id": request.next_step_id,
+                "plan_digest": request.plan_digest,
+                "candidate_digest": handback.candidate_digest,
+                "decision_digest": decision.record_digest,
+            }
+            if (
+                selected_session is None
+                or preflight_reference is None
+                or selected_session.native_session_id
+                != handback.session.native_session_id
+                or selected_session.scope != handback.session.scope
+                or packet.candidate_digest != handback.candidate_digest
+                or packet.source_session_id != handback.session.native_session_id
+                or packet.source_scope != request.coder_scope
+                or packet.recipient_scope != request.handover_scope
+                or not isinstance(payload, dict)
+                or any(
+                    payload.get(name) != value
+                    for name, value in expected_payload.items()
+                )
+            ):
+                raise RunnerBlockedError("Handover does not match the accepted step")
+            output_validated = True
+        except ReconciliationRequired:
+            raise
+        except BaseException as error:
+            retain_handover_failure(error)
+
+        def retain_plan_drift(error: PlanReconciliationRequired) -> None:
+            """Hold handover confirmation and retain its accepted evidence."""
             raise self._pause_for_plan_drift(
                 request,
                 error,
                 handback=handback,
                 finding_ids=(),
-                evidence_references=(
-                    handback.evidence_reference,
-                    handback.candidate_digest,
-                    decision.record_digest,
-                    *decision.event.evidence,
-                    output.receipt.evidence_reference,
-                    preflight_reference,
-                    packet_digest,
-                    receipt_digest,
-                ),
+                evidence_references=handover_evidence_references(),
                 attempt_id=attempt_id,
                 coder_session_id=selected_session.native_session_id,
                 candidate_digest=handback.candidate_digest,
             ) from error
-        self._transition(
-            request,
-            stage="step_accepted",
-            event_type="handover_confirmed",
-            attempt_id=attempt_id,
-            evidence=(
-                packet_digest,
-                receipt_digest,
-                handback.candidate_digest,
-                preflight_reference,
-            ),
-        )
+
+        def retain_candidate_drift(error: CandidateError | WorkspaceError) -> None:
+            """Hold the accepted step if its sealed source changed at handover."""
+            raise self._pause(
+                request,
+                reason="Accepted candidate changed during handover confirmation",
+                handback=handback,
+                finding_ids=(),
+                evidence_references=handover_evidence_references(),
+                attempt_id=attempt_id,
+                held_stage="blocked",
+                failure=error,
+                coder_session_id=selected_session.native_session_id,
+                candidate_digest=handback.candidate_digest,
+            ) from error
+
+        def commit_handover(confirmed: ConfirmedPlan) -> None:
+            """Lock and recheck plan and candidate through the durable commit."""
+            nonlocal packet_digest, receipt_digest
+            try:
+                with lock_confirmed_plan_source(confirmed) as verify_plan:
+                    with candidate_transaction_lock(
+                        self.artifacts,
+                        handback.candidate_digest,
+                        self.workspace,
+                    ) as verify_candidate:
+                        verify_plan()
+                        verify_candidate()
+                        self.workspace.verify()
+                        publish_packet_output()
+                        publish_receipt_output()
+
+                        def verify_commit_boundary() -> None:
+                            """Recheck both authorities immediately before commit."""
+                            verify_plan()
+                            verify_candidate()
+                            self.workspace.verify()
+
+                        verify_commit_boundary()
+                        if packet_digest is None or receipt_digest is None:
+                            raise RunnerBlockedError(
+                                "Handover evidence was not durably published"
+                            )
+                        attempt_reference = persist_attempt_record()
+                        if attempt_reference is None:
+                            raise RunnerBlockedError(
+                                "Handover attempt record could not be retained"
+                            )
+                        transition_evidence = (
+                            packet_digest,
+                            receipt_digest,
+                            handback.candidate_digest,
+                            preflight_reference,
+                            attempt_reference,
+                        )
+                        try:
+                            self._transition(
+                                request,
+                                stage="step_accepted",
+                                event_type="handover_confirmed",
+                                attempt_id=attempt_id,
+                                evidence=transition_evidence,
+                                before_commit=verify_commit_boundary,
+                            )
+                        except Exception as error:
+                            committed_events = [
+                                event
+                                for event in self.state.audit_events(request.run_id)
+                                if event.event_type == "handover_confirmed"
+                                and event.attempt_id == attempt_id
+                            ]
+                            if (
+                                len(committed_events) == 1
+                                and committed_events[0].stage == "step_accepted"
+                                and committed_events[0].evidence == transition_evidence
+                            ):
+                                return
+                            if committed_events:
+                                raise RunnerBlockedError(
+                                    "A conflicting handover commit already exists"
+                                ) from error
+                            raise
+            except (
+                PlanReconciliationRequired,
+                PlanSourceChangedError,
+                CandidateError,
+                WorkspaceError,
+            ):
+                raise
+            except Exception as error:
+                committed_events = [
+                    event
+                    for event in self.state.audit_events(request.run_id)
+                    if event.event_type == "handover_confirmed"
+                    and event.attempt_id == attempt_id
+                ]
+                if committed_events:
+                    raise RunnerBlockedError(
+                        "A conflicting handover commit already exists"
+                    ) from error
+                retain_handover_failure(error)
+
+        def commit_with_plan_recovery() -> None:
+            """Retry presentation-only plan drift and retain substantive drift."""
+            try:
+                commit_handover(self._assert_plan_source(request))
+            except PlanReconciliationRequired as error:
+                retain_plan_drift(error)
+            except PlanSourceChangedError:
+                # A proven presentation-only update can be carried forward and
+                # retried once because it retains the same execution revision.
+                try:
+                    latest_confirmed = self._assert_plan_source(request)
+                except PlanReconciliationRequired as drift:
+                    retain_plan_drift(drift)
+                try:
+                    commit_handover(latest_confirmed)
+                except PlanReconciliationRequired as drift:
+                    retain_plan_drift(drift)
+                except (CandidateError, WorkspaceError) as error:
+                    retain_candidate_drift(error)
+                except PlanSourceChangedError as retry_error:
+                    try:
+                        self._assert_plan_source(request)
+                    except PlanReconciliationRequired as drift:
+                        retain_plan_drift(drift)
+                    raise self._pause(
+                        request,
+                        reason=(
+                            "Confirmed plan source changed repeatedly during "
+                            "handover confirmation"
+                        ),
+                        handback=handback,
+                        finding_ids=(),
+                        evidence_references=handover_evidence_references(),
+                        attempt_id=attempt_id,
+                        held_stage="blocked",
+                        failure=retry_error,
+                        coder_session_id=selected_session.native_session_id,
+                        candidate_digest=handback.candidate_digest,
+                    ) from retry_error
+            except (CandidateError, WorkspaceError) as error:
+                retain_candidate_drift(error)
+
+        commit_with_plan_recovery()
+        if packet_digest is None or receipt_digest is None:
+            raise RunnerBlockedError("Handover confirmation has no retained receipt")
         return packet_digest, receipt_digest
 
     def _transition(
@@ -6982,8 +8965,9 @@ class Runner:
         event_type: str,
         attempt_id: str | None = None,
         evidence: tuple[str, ...] = (),
+        before_commit: Callable[[], None] | None = None,
     ) -> AuditEvent:
-        """Persist one runner-owned transition with the current state version."""
+        """Persist a runner transition with optional external commit validation."""
         current = self.state.get_state(request.run_id)
         if current is None:
             raise RunnerBlockedError("Run state disappeared during execution")
@@ -6996,6 +8980,7 @@ class Runner:
             event_type=event_type,
             attempt_id=attempt_id,
             evidence=evidence,
+            before_commit=before_commit,
         )
 
     def _pause_for_plan_drift(
@@ -7154,6 +9139,19 @@ class Runner:
                 evidence_references = tuple(
                     dict.fromkeys((*evidence_references, failure_reference))
                 )
+        proposed_candidate_digest = (
+            handback.candidate_digest if handback is not None else candidate_digest
+        )
+        checkpoint_candidate_digest = self._verified_checkpoint_candidate_digest(
+            request,
+            proposed_candidate_digest,
+        )
+        rejected_candidate_digest = (
+            proposed_candidate_digest
+            if proposed_candidate_digest is not None
+            and checkpoint_candidate_digest is None
+            else None
+        )
         if repair_context_reference is not None:
             _require_digest(repair_context_reference, "Repair context reference")
             evidence_references = tuple(
@@ -7169,6 +9167,69 @@ class Runner:
                     )
                 )
             )
+            raw_handback_references = self._attempt_output_evidence(handback)
+            verified_handback_references = self._verified_evidence_references(
+                raw_handback_references
+            )
+            verified_handback_reference_set = set(verified_handback_references)
+            unavailable_handback_references = set(raw_handback_references).difference(
+                verified_handback_reference_set
+            )
+            if rejected_candidate_digest is not None:
+                unavailable_handback_references.add(rejected_candidate_digest)
+            # A handback may be filtered by _invoke, then passed here again as
+            # checkpoint identity. Remove unavailable references from incoming
+            # evidence too, while keeping attempt, session, and scope metadata.
+            evidence_references = tuple(
+                reference
+                for reference in evidence_references
+                if reference not in unavailable_handback_references
+            )
+            evidence_references = tuple(
+                dict.fromkeys((*evidence_references, *verified_handback_references))
+            )
+            if rejected_candidate_digest is not None:
+                evidence_references = tuple(
+                    reference
+                    for reference in evidence_references
+                    if reference != rejected_candidate_digest
+                )
+        elif candidate_digest is not None:
+            if checkpoint_candidate_digest is None:
+                evidence_references = tuple(
+                    reference
+                    for reference in evidence_references
+                    if reference != candidate_digest
+                )
+            else:
+                evidence_references = tuple(
+                    dict.fromkeys((*evidence_references, candidate_digest))
+                )
+        # Validate the whole accumulated tuple at the durable boundary. Earlier
+        # filtering covers adapter outputs; this also covers retained check,
+        # review, acceptance, recovery, and caller-supplied evidence.
+        evidence_references = self._verified_evidence_references(evidence_references)
+        verified_evidence_set = set(evidence_references)
+        if (
+            failure_metadata.get("failure_evidence_reference")
+            not in verified_evidence_set
+        ):
+            failure_metadata["failure_evidence_reference"] = None
+        if repair_context_reference not in verified_evidence_set:
+            repair_context_reference = None
+        checkpoint_coder_scope = (
+            handback.session.scope if handback is not None else coder_scope
+        )
+        if (
+            handback is None
+            and coder_session_id is None
+            and candidate_digest is None
+            and checkpoint_coder_scope is None
+        ):
+            # Bind a pre-dispatch pause to the profile already selected by the
+            # request. Without this, retry could silently become a profile
+            # switch before any session or candidate exists.
+            checkpoint_coder_scope = request.coder_scope
         checkpoint = RunnerCheckpoint(
             format=_RUNNER_CHECKPOINT_FORMAT,
             run_id=request.run_id,
@@ -7186,9 +9247,7 @@ class Runner:
                 else coder_session_id
             ),
             reviewer_session_id=reviewer_session_id,
-            candidate_digest=(
-                handback.candidate_digest if handback is not None else candidate_digest
-            ),
+            candidate_digest=checkpoint_candidate_digest,
             finding_ids=finding_ids,
             evidence_references=evidence_references,
             reason=reason[:4096],
@@ -7207,12 +9266,12 @@ class Runner:
             execution_revision=request.execution_revision,
             check_contract_digest=request.check_contract_digest,
             workspace_identity_digest=request.workspace_identity_digest,
-            coder_scope=(
-                handback.session.scope if handback is not None else coder_scope
-            ),
+            coder_scope=checkpoint_coder_scope,
             coder_attempt_id=(
                 handback.attempt_id if handback is not None else coder_attempt_id
             ),
+            handover_scope=request.handover_scope,
+            next_step_id=request.next_step_id,
         )
         checkpoint_digest = self.artifacts.publish(_canonical_json(asdict(checkpoint)))
         command_id = self._command_id(request, "pause")

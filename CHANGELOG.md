@@ -1,6 +1,1302 @@
 # Changelog
 
+## 2026-12-13
+
+- `peach/runner.py` — Validate rejection rebuilds with the shared ordered
+  repair-chain rules, bind the rejection decision to its exact event evidence
+  and request/plan/workspace identity, and reconstruct interrupted post-
+  rejection recovery after an authorized scope change. Retain prior review
+  lineage for the fresh review.
+- `tests/test_runner_recovery.py` — Add valid rebuild, missing source-start,
+  post-rejection authorized-switch crash-cut, and event/decision evidence
+  mutation regressions.
+- `.reviews/IP-06C-D-E_integration/round_20_remediation_six_suite_tests.log` and `round_20_remediation_six_suite_exit_status.txt` — Record the required six-suite validation: 431 tests passed in 1817.187 seconds, exit 0.
+- `.reviews/IP-06C-D-E_integration/round_20_retry_02_assessment.md` — Validate
+  R20-F01/F02/F03 as reproduced in-scope defects and record the report's
+  narration protocol violation separately.
+- `.reviews/IP-06C-D-E_integration/round_20_remediation_self_review_20261213.md`
+  `self_review_coverage_matrix_20261213.md`, and `round_21_prompt.md` — Record
+  the comprehensive remediation review, coverage and bounded R21 review
+  instructions.
+- `.reviews/WORKFLOW.md` — Record the Owner-authorized bounded R21 invocation
+  at 23/23 after preserving attempts 20/20–22/22.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record R20's
+  justified FAIL, current remediation, test status and bounded R21 next action.
+- `CHANGELOG.md` — Record the R20 finding assessment, remediation, tests,
+  tracking updates and this changelog entry.
+
+- `.reviews/WORKFLOW.md`, `.reviews/EXECUTION_STATE.md`, and
+  `docs/PROJECT_CONTEXT.md` — Record the Owner's final bounded invocation
+  extension after the R20 retry's session-registration failure. Preserve
+  attempts 20/20 and 21/21; authorize only attempt 22/22 using managed outer
+  registration with Copilot's native sandbox and required parameters intact.
+- `CHANGELOG.md` — Record the final R20 invocation authorization.
+
+- `.reviews/IP-06C-D-E_integration/round_20_retry_01_review.md`,
+  `round_20_retry_01_stderr.log`, setup-failure assessment, and post-invocation
+  integrity — Preserve the Owner-authorized attempt 21/21 retry of review
+  round 20. The corrected prompt path worked, but Copilot could not register
+  local session ownership on the read-only filesystem and exited 1 before
+  review. No content verdict exists; post-invocation integrity passed. The
+  single-use override is exhausted and another attempt needs new Owner
+  authorization.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the
+  second R20 setup failure, unchanged candidate, and exhausted retry
+  authorization.
+- `CHANGELOG.md` — Record the R20 retry setup-failure checkpoint.
+
+- `.reviews/WORKFLOW.md` and `.reviews/EXECUTION_STATE.md` — Record the
+  Owner-authorized, single-use integration invocation extension for one fresh
+  R20 retry after its setup failure. Preserve the failed invocation as
+  consumed attempt 20; retry as attempt 21/21 without resetting the counter.
+- `docs/PROJECT_CONTEXT.md` and `CHANGELOG.md` — Record the bounded R20 retry
+  authorization and unchanged Copilot configuration.
+- `.reviews/IP-06C-D-E_integration/snapshot_round_20_retry_01` and retry
+  manifests/prompt/gate — Prepare the Owner-authorized fresh retry at attempt
+  21/21 and report round 20, preserving R20's original setup failure, R01–R19
+  evidence, the coverage matrix, and the unchanged five-path candidate. The
+  14-check gate passes for 85 candidate files and 289 hash-listed inputs.
+- `CHANGELOG.md` — Record R20 retry preparation.
+
+- `.reviews/IP-06C-D-E_integration/round_20_review.md`,
+  `round_20_stderr.log`, invocation status, setup-failure assessment, and
+  `round_20_integrity_after_invocation_failure.json` — Preserve R20/20's
+  invocation setup failure: a duplicated snapshot path supplied an empty
+  prompt, Copilot exited 1, and no content verdict exists. Post-invocation
+  integrity passed for the 85-file candidate, 189 hash-listed inputs, exact
+  five-path diff, and Owner draft. WORKFLOW §9 makes the attempt count against
+  the hard limit; a new attempt requires explicit Owner authorization.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the
+  exhausted R20/20 attempt, setup blocker, passing post-integrity check, and
+  authorization boundary for any further independent review.
+- `CHANGELOG.md` — Record the R20 setup-failure checkpoint.
+
+- `peach/runner.py` — Address R19-F01 by requiring each repair-history
+  handback to have a unique preceding coder-attempt start. Address R19-F02 by
+  validating historical rejection contexts against their own recorded scopes
+  while retaining strict checks for the current authorized handback.
+- `tests/test_runner_recovery.py` and `tests/test_runner_stages.py` — Cover
+  missing source starts, malformed handback attempt identity, interrupted
+  rejection rebuild after an authorized scope switch, and a forged current
+  handback scope that must fail its role-turn preflight binding.
+- `.reviews/IP-06C-D-E_integration/self_review_coverage_matrix_20261213.md`
+  and `round_19_remediation_self_review_20261213.md` — Map requirements,
+  transitions, crash cuts, identity/provenance, scope, live/public parity,
+  malformed inputs, security, compatibility, concurrency, resource limits,
+  API impact, regressions, and test quality to explicit evidence. The fresh
+  six-suite run passes 428 tests in 1972.463 seconds, exit 0; focused checks,
+  Ruff lint/format, compileall, and diff checks pass. The first full-suite
+  attempt was interrupted and is preserved with status 130.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record R19's
+  two valid findings, remediation, updated self-review method, and final R20/20
+  boundary.
+- `CHANGELOG.md` — Record R19 remediation and coverage-matrix changes.
+- `.reviews/IP-06C-D-E_integration/snapshot_round_20` and the R20 prompt,
+  manifests, and integrity gate — Prepare the final isolated attempt from the
+  five-path candidate; preserve R01–R19 evidence and the comprehensive
+  coverage matrix. The corrected 14-check gate passes with 85 candidate files
+  and 189 contained hash-listed inputs; required Copilot settings remain
+  unchanged. The first checker draft's incorrect Git alternates path is
+  preserved as a preflight issue; no Copilot invocation began under it.
+- `CHANGELOG.md` — Record the R20 preparation checkpoint.
+
+- `.reviews/IP-06C-D-E_integration/round_19_prompt.md`, candidate manifest,
+  review-input manifest, and `round_19_integrity_pre_invocation.json` — Prepare
+  the fresh isolated R19/20 snapshot, preserve R01–R18 review history, hash 122
+  contained inputs, and verify the exact five-path candidate and Copilot CLI
+  options before invocation.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the
+  passing R19 preparation gate and exact prepared invocation parameters.
+- `CHANGELOG.md` — Record the R19 pre-invocation checkpoint.
+
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record Owner
+  authorization for combined integration R19 at 19/20 and transmission of a
+  fresh isolated snapshot with the unchanged required Copilot parameters.
+- `CHANGELOG.md` — Record the R19 authorization checkpoint.
+
+- `peach/runner.py` — Align live repair-context loading with public replay on
+  trigger requirements, unique evidence, exact event references, prior source
+  handback ordering, and saved-context attempt ownership; validate accumulated
+  repair obligations before authorized fix recovery.
+- `tests/test_runner_recovery.py` and `tests/test_runner_stages.py` — Add
+  live/public parity mutations, source-order and attempt-binding cases, and an
+  ordered-history regression that rejects dropped prior obligations.
+- `.reviews/IP-06C-D-E_integration/round_18_remediation_self_review_20261213.md`
+  — Record the R18-F01 assessment, transition-matrix review, initial focused
+  test corrections, and final self-review disposition.
+- `.reviews/IP-06C-D-E_integration/round_18_remediation_six_suite_tests.log`
+  and `round_18_remediation_six_suite_exit_status.txt` — Record 427 passing
+  tests in 1896.146 seconds, exit 0; the corrected focused batch passes 3.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record R18
+  remediation, validation, preserved limits, and the next authorization
+  boundary at R19/20.
+- `CHANGELOG.md` — Record R18 remediation and validation.
+
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record Owner
+  authorization to continue at R18/20 and the snapshot-local integrity and
+  transition-matrix preparation requirements.
+- `CHANGELOG.md` — Record the R18 authorization checkpoint.
+
+- `peach/runner.py` and `peach/report.py` — Close R17-F01 by accepting only
+  format-2 repair contexts with an exact trigger-attempt binding in recovery
+  and public replay. Unbound format-1 repair contexts now fail closed.
+- `tests/test_runner_recovery.py` and `tests/test_runner_stages.py` — Verify
+  legacy context rejection through recovery, public replay, and live replay.
+- `.reviews/IP-06C-D-E_integration/round_17_assessment.md` and
+  `round_17_remediation_self_review_20261213.md` — Validate R17-F01 and record
+  the intentional legacy recovery limitation, review-package integrity
+  limitation, full transition-matrix self-review, and round-reduction method.
+- `.reviews/IP-06C-D-E_integration/round_17_remediation_six_suite_tests.log`
+  and exit status — Record 427 passing tests in 1796.493 seconds; focused
+  regressions, Ruff, formatting, compileall, and diff checks pass.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record R17
+  remediation, validation, current 17/20 count, and the invariant-matrix
+  pre-review method for reducing repeated rounds without narrowing coverage.
+- `CHANGELOG.md` — Record the R17-F01 remediation and validation update.
+
+- `peach/runner.py` and `peach/report.py` — Bind each repair start to the
+  triggering repair context and source handback, require successive contexts
+  to retain prior findings and repair instructions, and bind new repair
+  contexts to their trigger attempt ID. Preserve recovery of legacy version-one
+  contexts through their digest-linked audit event.
+- `tests/test_runner_stages.py` and `tests/test_runner_recovery.py` — Add
+  regressions for missing repair-start lineage, dropped prior obligations,
+  mismatched trigger IDs, and legacy repair-context recovery.
+- `.reviews/IP-06C-D-E_integration/round_16_remediation_revision_02_self_review_20261213.md`,
+  focused and six-suite logs/status, and `.reviews/EXECUTION_STATE.md` — Record
+  remediation self-review and final validation: 427 tests passed, with Ruff,
+  formatting, compileall, and diff checks passing. R17 remains deferred per the
+  Owner's instruction to do no Copilot work this round.
+- `docs/PROJECT_CONTEXT.md` — Update the combined integration status and next
+  action after R16 remediation validation.
+- `CHANGELOG.md` — Record the R16 remediation and validation update.
+
+- `.reviews/IP-06C-D-E_integration/round_16_review.md`, invocation and stderr —
+  Preserve the completed R16 Copilot review and its justified FAIL verdict.
+- `.reviews/IP-06C-D-E_integration/round_16_assessment.md`, independent probe
+  logs and `round_16_integrity_after.json` — Assess and reproduce three repair
+  lineage gaps, record protocol defects and verify unchanged snapshot inputs.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the
+  assessed R16 result, root-cause review and next authorized-action boundary.
+- `CHANGELOG.md` — Record the R16 assessment checkpoint.
+
+- `.reviews/IP-06C-D-E_integration/round_16_invocation_started.json` — Record
+  the fresh R16 Copilot process, required settings, and passing-gate binding.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record that
+  combined R16 attempt 16/20 is running.
+- `CHANGELOG.md` — Record the R16 invocation checkpoint.
+
+- `.reviews/IP-06C-D-E_integration/round_16_*` and `snapshot_round_16` —
+  Prepare a fresh combined review snapshot and record the initial input-path
+  correction and passing gate for 85 candidate files and 5,822 inputs.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the
+  R16 preparation checkpoint and pending invocation.
+- `CHANGELOG.md` — Record the R16 preparation checkpoint.
+
+- `.reviews/IP-06C-D-E_integration/round_15_remediation_revision_08_self_review_20261213.md`,
+  six-suite log and status — Record the corrected 426-test validation and
+  remediation self-review, including the legacy checkpoint boundary.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record R15
+  remediation validation and the pending R16 preparation gate.
+- `CHANGELOG.md` — Record the completed validation and self-review checkpoint.
+
+- `peach/report.py` — Share logical attempt ownership across public and live
+  replay and bind repair attempt starts to their triggering repair context,
+  retaining support for short legacy ready-checkpoint records.
+- `peach/runner.py` — Apply shared attempt ownership during live handover replay.
+- `tests/test_runner_stages.py` — Cover public and live dispute and intermediate
+  repair attempt collisions and repair-context tampering.
+- `.reviews/IP-06C-D-E_integration/round_15_remediation_revision_*` — Preserve
+  focused validation, initial failures, corrections, and the active full-suite
+  validation log.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the
+  remediation validation checkpoint and remaining R16 gate.
+- `CHANGELOG.md` — Record the R15 remediation and checkpoint updates.
+
+- `.reviews/IP-06C-D-E_integration/round_15_assessment.md` — Validate
+  R15-F01/F02, reproduce dispute/intermediate-repair attempt reuse and missing
+  repair-context linkage, compare R11/R14 residuals, and document root-cause
+  remediation before source changes.
+- `.reviews/IP-06C-D-E_integration/round_15_report_protocol_validation.json` —
+  Record the transcript-prefixed report, bold final verdict, and HEAD
+  transcription error while preserving the original Copilot report.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the
+  consumed R15 FAIL, assessment, integrity result, and remediation checkpoint
+  at attempt 15/20.
+- `CHANGELOG.md` — Record the R15 assessment artifacts and this changelog
+  update.
+
+- `.reviews/IP-06C-D-E_integration/round_15_invocation_prepared.json` and `round_15_invocation_started.json` — Bind the fresh R15 session to the passing gate, exact five-path candidate, 5,773 hash-listed inputs, required Copilot configuration, and isolated working directory. Invocation started at 2026-12-13T07:09:34.701577+11:00; PID 2647637.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record that combined R15 attempt 15/20 is running; wait for natural completion before assessing its report.
+- `CHANGELOG.md` — Record the R15 invocation start and this changelog update.
+
+- `.reviews/IP-06C-D-E_integration/round_15_integrity_preflight_failure_01.json` and `round_15_integrity_preflight_failure_01_assessment.json` — Preserve and assess the no-attempt checker path-location failure; correct validation checks the R14 manifest from hash-listed R15 history against the archived inputs.
+- `.reviews/IP-06C-D-E_integration/round_15_integrity_pre_invocation.json` and its snapshot copy — Record all 28 passing pre-invocation checks for the exact five-path candidate and 5,773 contained review inputs.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the final R15 preparation gate, preserved checker failure, and next action at attempt 15/20.
+- `CHANGELOG.md` — Record the R15 final integrity gate and this changelog update.
+
+- `.reviews/IP-06C-D-E_integration/round_15_prompt_preflight_01.md` and `round_15_prompt.md` — Preserve the initial R15 prompt and prepare the corrected final prompt with the exact R32 gate hash and current managed-session registration evidence.
+- `.reviews/IP-06C-D-E_integration/round_15_review_inputs/history/integration_R15_preparation/round_15_prompt_preflight_01_assessment.json` — Record the prompt-path wording correction; no Copilot process started and attempt 15 remains unconsumed.
+- `.reviews/IP-06C-D-E_integration/round_15_review_inputs/history/integration_R15_preparation/round_15_snapshot_build_failure_01.json` — Preserve two local package-preparation checker failures before Copilot launch.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record R15's no-attempt preparation checks and current continuation point.
+- `CHANGELOG.md` — Record the R15 preparation evidence and coordinator status updates.
+
+- `.reviews/IP-06C-D-E_integration/round_15_review_inputs/history/integration_R15_preparation/round_15_snapshot_build_failure_01.json` — Preserve two local package-preparation checker failures before Copilot launch; no review attempt was consumed and the isolated five-path candidate remained unchanged.
+- `.reviews/EXECUTION_STATE.md` — Record the R15 no-attempt preparation interruption, preserved R14 archive path, and continuation point.
+- `CHANGELOG.md` — Record the preparation evidence and execution-state update.
+
+- `peach/candidate.py` — Apply Ruff formatting to the previously modified
+  candidate-lineage implementation; behavior is unchanged.
+- `peach/runner.py` — Resolve R14-F01 and R14-F03 by validating accepted
+  cumulative check receipts and registering each per-command attempt ID, then
+  applying the shared decision lifecycle validator to live handover replay.
+- `peach/report.py` — Resolve R14-F02 through shared live/public replay of
+  repair-stage records and implementation/fix preflight phases.
+- `tests/test_runner_stages.py` — Add replay regressions for receipt attempt
+  collisions, malformed earlier repair contexts, phase relabeling, and forged
+  lifecycle actors/stages, with valid repair-history controls.
+- `.reviews/IP-06C-D-E_integration/round_14_remediation_revision_02_self_review_20261213.md`,
+  test logs/status, and static-check logs/status — Record self-review,
+  425-test six-suite PASS, 108-test post-format RunnerStages PASS, and final
+  lint/format/compile/diff/boundary/Owner-draft checks. Preserve the initial
+  formatting failure and its correction.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record R14
+  remediation completion and the authorized combined R15 next action.
+- `CHANGELOG.md` — Record the per-file R14 remediation and evidence checkpoint.
+
+- `.reviews/IP-06C-D-E_integration/round_14_review.md`,
+  `round_14_invocation.json`, `round_14_invocation_exit_status.txt`, and
+  `round_14_stderr.log` — Preserve the completed R14 Copilot review (exit 0,
+  1,645.015 seconds) and its original three-finding `VERDICT: FAIL` report.
+- `.reviews/IP-06C-D-E_integration/round_14_report_protocol_validation.json`,
+  `round_14_integrity_after.json`, and
+  `round_14_integrity_after_checker_revision_01.json` through
+  `_checker_revision_02.json` — Validate the exact nine-section final verdict
+  and unchanged 85-file/five-path candidate, all 2,863 read-only inputs,
+  Owner draft, R32 gate, repository identity, and cache/symlink state; preserve
+  both superseded checker runs and the corrected passing result.
+- `.reviews/IP-06C-D-E_integration/round_14_assessment.md` and
+  `round_14_f01_probe_independent.log` through
+  `round_14_f03_stage_probe_independent.log` — Validate the three replay
+  findings, compare them with R10/R11 and IP-06C R16, preserve direct synthetic
+  reproductions, and classify the FAIL as justified.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record R14's
+  assessed FAIL and the three-finding remediation checkpoint before R15.
+- `CHANGELOG.md` — Record R14's report, verification, assessment, and next
+  action.
+
+- `.reviews/IP-06C-D-E_integration/round_14_invocation_started.json`,
+  `round_14_review.md`, and `round_14_stderr.log` — Record the R14/14-of-20
+  isolated Copilot invocation after the 24-check gate passed; the report is
+  still in progress with no verdict yet. Copilot uses the required model,
+  reasoning, permission, prompt, sandbox, and trust-folder settings; the
+  managed elevated outer route is limited to local session registration.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record R14 as
+  in progress and direct the coordinator to wait on the current process.
+- `CHANGELOG.md` — Record the R14 invocation checkpoint.
+
+- `.reviews/IP-06C-D-E_integration/snapshot_round_14`,
+  `round_14_snapshot_build_summary.json`, `round_14_candidate_manifest.json`,
+  `round_14_prompt.md`, and input manifest revision 01 — Assemble a fresh
+  85-file, five-path snapshot with 2,860 hash-listed inputs, R11–R13 history,
+  Owner draft, R32 gate, and the successful R08 managed session route.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record R14
+  snapshot preparation, prompt correction, and pending final integrity gate.
+- `CHANGELOG.md` — Record the R14 package checkpoint.
+
+- `.reviews/IP-06C-D-E_integration/round_13_invocation_setup_failure.json`,
+  `round_13_assessment.md`, and
+  `round_13_integrity_after_invocation_failure.json` — Record consumed R13 as a
+  session-ownership setup failure with no content verdict and unchanged
+  candidate/inputs.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record R13's
+  setup failure, passed post-invocation integrity, and managed-session R14 path.
+- `CHANGELOG.md` — Record the R13 assessment and next-action handover.
+
+- `.reviews/IP-06C-D-E_integration/round_13_integrity_preflight_failure_02.json` —
+  Preserve the no-attempt final-gate result where 23 checks passed and snapshot
+  origin normalization remained outstanding.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the
+  corrected R13 remote-origin check and pending input-manifest revision 06.
+- `CHANGELOG.md` — Record the R13 origin preflight result.
+
+- `.reviews/IP-06C-D-E_integration/round_13_integrity_preflight_failure_02.json` —
+  Preserve the no-attempt final-gate result where 23 checks passed and snapshot
+  origin normalization remained outstanding.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the
+  corrected R13 remote-origin check and pending input-manifest revision 05.
+- `CHANGELOG.md` — Record the R13 origin preflight result.
+
+- `.reviews/IP-06C-D-E_integration/round_13_integrity_preflight_failure_01.json` —
+  Preserve the no-attempt final-gate checker stop caused by a missing direct
+  snapshot candidate-manifest copy; record the required bundle refresh.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the R13
+  no-attempt gate issue and pending corrected package revision.
+- `CHANGELOG.md` — Record the R13 gate-preparation issue.
+
+- `.reviews/IP-06C-D-E_integration/round_13_review_input_manifest_revision_03.json`,
+  `round_13_prompt.md`, and `round_13_snapshot_build_summary.json` — Preserve
+  the initial/intermediate package revisions, bind the refreshed current status
+  and corrected prompt, and record the final 2,808-input bundle before its gate.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the
+  final R13 package contents and pending pre-invocation gate.
+- `CHANGELOG.md` — Record the final R13 package revision.
+
+- `.reviews/IP-06C-D-E_integration/snapshot_round_13`,
+  `round_13_snapshot_build_summary.json`, candidate manifest, prompt, and input
+  bundle — Assemble a fresh 85-file, five-path candidate and preserve 2,805
+  hash-listed review inputs, including R11/R12 history and R12 setup evidence.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record R13
+  package preparation and pending final integrity gate.
+- `CHANGELOG.md` — Record the R13 package checkpoint.
+
+- `.reviews/IP-06C-D-E_integration/round_13_snapshot_build_failure_01.json` —
+  Preserve the no-attempt R13 builder check that incorrectly compared all
+  source-worktree edits with the five-path candidate boundary.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the
+  corrected R13 snapshot-preparation check and unchanged 13/20 next attempt.
+- `CHANGELOG.md` — Record the R13 no-attempt preparation check.
+
+- `.reviews/IP-06C-D-E_integration/round_12_invocation_setup_failure.json`,
+  `round_12_assessment.md`, and
+  `round_12_integrity_after_invocation_failure_revision_02.json` — Classify
+  consumed R12 as a local invocation setup failure with no verdict and confirm
+  the isolated candidate and 2,758 read-only inputs remain unchanged. Preserve
+  the superseded post-invocation checker revision 01.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record R12 as
+  setup-failed at 12/20 and R13 as the next combined-review attempt.
+- `CHANGELOG.md` — Record the R12 setup-failure assessment and progress update.
+
+- `.reviews/IP-06C-D-E_integration/round_12_integrity_pre_invocation.json` and
+  `round_12_snapshot_build_summary.json` — Pass the final isolated-snapshot
+  gate for the five-path candidate and 2,758 hash-listed read-only inputs,
+  including the Owner draft and exact R32 final integrity gate. Preserve four
+  no-attempt packaging/preflight records.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the
+  passing R12 integrity gate and authorized invocation configuration.
+- `CHANGELOG.md` — Record the R12 gate and progress update.
+
+- `.reviews/IP-06C-D-E_integration/round_11_assessment.md` — Validate all four
+  R11 findings before remediation, classify their historical relationships,
+  and confirm the combined FAIL verdict is justified.
+- `.reviews/IP-06C-D-E_integration/round_11_f01_probe_independent.log` through
+  `round_11_f04_probe_independent.log` — Preserve independent reproductions of
+  the recovery commit race, malformed live lifecycle replay, final-check
+  attempt-ID reuse, and handover provider re-execution after attempt-record
+  publication failure.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the
+  completed R11 assessment, validated findings, and remediation/R12 next gate.
+- `CHANGELOG.md` — Record the R11 assessment artifacts and progress update.
+- `peach/runner.py` — Keep plan and candidate verification locked through
+  recovery authorization and commit; validate complete accepted coder
+  lifecycle evidence during live replay; register final-check and cumulative
+  receipt attempt IDs; reuse complete retained handover outputs after
+  attempt-record publication failure while keeping incomplete-output retries.
+- `peach/report.py` — Share accepted coder lifecycle structural validation
+  between public report replay and live Runner history replay.
+- `tests/test_runner_recovery.py` — Add recovery-authority mutation coverage
+  and persistent handover attempt-record publication retry coverage.
+- `tests/test_runner_stages.py` — Add malformed live lifecycle and final-check
+  attempt-ID collision regressions.
+- `.reviews/IP-06C-D-E_integration/round_11_remediation_revision_05_tests.log`
+  and its status file — Preserve the nine-error full-suite run that exposed
+  over-restrictive recovery handling.
+- `.reviews/IP-06C-D-E_integration/round_11_remediation_revision_06_focused_tests.log`
+  and its status file — Record nine corrected recovery tests passing.
+- `.reviews/IP-06C-D-E_integration/round_11_remediation_revision_07_self_review_20261213.md`,
+  `round_11_remediation_revision_07_tests.log`,
+  `round_11_remediation_revision_07_tests_exit_status.txt`,
+  `round_11_remediation_revision_07_static_checks.log`, and its status file —
+  Record the final self-review, 423 passing integrated tests, and successful
+  static, boundary, and Owner-draft integrity checks.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record R11
+  remediation/self-review completion and the combined R12 preparation gate.
+- `CHANGELOG.md` — Record R11 remediation evidence and progress updates.
+- `.reviews/IP-06C-D-E_integration/round_12_snapshot_build_failure_01.json` —
+  Preserve the no-attempt snapshot assembly interruption caused by copied
+  read-only input-directory permissions.
+- `.reviews/IP-06C-D-E_integration/round_12_candidate_manifest_revision_01.json`
+  and `round_12_integrity_preflight_failure_01.json` — Preserve the initial
+  candidate manifest and the no-attempt integrity preflight failure caused by
+  trimming the first porcelain status character.
+- `.reviews/IP-06C-D-E_integration/round_12_review_input_manifest_revision_01.json`
+  and `round_12_integrity_preflight_failure_02.json` — Preserve the first
+  input manifest and its supersession after current progress documents were
+  refreshed; no Copilot process started and no attempt was consumed.
+- `.reviews/IP-06C-D-E_integration/round_12_review_input_manifest_revision_02.json`
+  through `round_12_review_input_manifest_revision_05.json` — Preserve
+  successive hash-listed package states before the final coordinator status
+  refresh and origin-path correction.
+- `.reviews/IP-06C-D-E_integration/round_12_manifest_origin_preflight_01.json` —
+  Record correction of one historical input origin and verification that all
+  2,758 recorded source origins exist and match their snapshot hashes.
+- `.reviews/IP-06C-D-E_integration/round_12_owner_approval.json`,
+  `round_12_cli_config.json`, `round_12_cli_help.txt`, and
+  `round_12_cli_version.txt` — Record the Owner's explicit R12 transmission
+  authorization and verified mandatory local Copilot configuration.
+- `.reviews/IP-06C-D-E_integration/snapshot_round_12/` and
+  `.reviews/IP-06C-D-E_integration/round_12_candidate_manifest.json` — Build a
+  fresh isolated clone at the verified branch/HEAD with exactly five
+  implementation candidate paths; preserve the exact R11 input package and
+  include the exact R32 final integrity gate in the R12 review bundle.
+- `.reviews/IP-06C-D-E_integration/round_12_prompt.md`,
+  `round_12_candidate_manifest_revision_02.json`,
+  `round_12_review_input_manifest.json` — Prepare the combined R12 prompt and
+  current hash-listed historical/current evidence bundle with 2,758 read-only
+  files; final integrity gate remains pending.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record R12
+  preparation failures, the corrected candidate manifest, preserved attempt
+  count, and pending final integrity gate.
+- `CHANGELOG.md` — Record R12 preparation artifacts and no-attempt failures.
+
+- `peach/runner.py` — Close R10-F01 by checking committed handover attempt
+  IDs against the accepted coder, self-review, check, reviewer, and other
+  handover attempts during live history replay.
+- `tests/test_runner_stages.py` — Add direct live replay regressions for
+  handover attempt reuse across accepted roles and duplicate handover IDs.
+- `.reviews/IP-06C-D-E_integration/round_10_assessment.md` and
+  `round_10_f01_probe.log` — Preserve the validated live replay defect, its
+  distinction from R06-F05, and independent reproduction evidence.
+- `.reviews/IP-06C-D-E_integration/round_10_remediation_revision_01_tests.log`,
+  `round_10_remediation_revision_01_tests_exit_status.txt`, and
+  `round_10_remediation_revision_01_static_checks_initial.log` — Preserve the
+  interrupted first validation and its formatting-check failure.
+- `.reviews/IP-06C-D-E_integration/round_10_remediation_revision_02_tests.log`,
+  `round_10_remediation_revision_02_tests_exit_status.txt`, and
+  `round_10_remediation_revision_02_static_checks.log` — Preserve the
+  broad-registry compatibility failures and the corrective static-check
+  iteration.
+- `.reviews/IP-06C-D-E_integration/round_10_remediation_revision_03_self_review_20261213.md`,
+  `round_10_remediation_revision_03_tests.log`,
+  `round_10_remediation_revision_03_tests_exit_status.txt`,
+  `round_10_remediation_revision_03_static_checks.log`, and its exit-status
+  file — Record the final self-review, seven focused passes, full six-suite
+  pass of 420 tests, and passing static checks.
+- `.reviews/IP-06C-D-E_integration/round_10_generated_cache_cleanup.json` —
+  Record removal of all 53 inventoried generated-cache paths from the R10
+  isolated snapshot, with no inventory paths remaining.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record R10's
+  valid finding, completed remediation and verification, and combined R11 as
+  the next review attempt.
+- `CHANGELOG.md` — Record the R10-F01 remediation, preserved validation
+  iterations, final evidence, generated-cache cleanup, and progress update.
+- `.reviews/IP-06C-D-E_integration/snapshot_round_11/` — Build a fresh clone at
+  the verified branch and HEAD, overlay exactly the five implementation
+  candidate paths, and carry the complete prior input bundle forward.
+- `.reviews/IP-06C-D-E_integration/round_11_prompt.md`,
+  `round_11_owner_approval.json`, `round_11_cli_config.json`,
+  `round_11_cli_version.txt`, `round_11_cli_help.txt`, and
+  `round_11_snapshot_build_summary.json` — Prepare the combined R11 scope,
+  preserve the Owner's outbound authorization, record required Copilot
+  settings, and bind the fresh snapshot identity.
+- `.reviews/IP-06C-D-E_integration/snapshot_round_11/.reviews/IP-06C-D-E_integration/round_11_review_inputs/` —
+  Carry the prior R01–R09 evidence forward, add all R10 review/remediation
+  evidence and the exact R10 current-input bundle, refresh current instructions
+  and status, and include the final R32 integrity gate.
+- `.reviews/IP-06C-D-E_integration/round_11_candidate_manifest.json` and
+  `round_11_review_input_manifest.json` — Bind all 85 tracked snapshot files,
+  the exact five-path candidate diff, the Owner draft, and the hash-listed
+  read-only review bundle.
+- `.reviews/IP-06C-D-E_integration/round_11_integrity_pre_invocation_revision_03.json` —
+  Record a passing containment-aware gate for the 85-file candidate and 1,356
+  read-only inputs before the final checkpoint synchronization.
+- `.reviews/IP-06C-D-E_integration/round_11_integrity_pre_invocation_revision_04.json` —
+  Bind the final refreshed progress inputs and pass the containment-aware gate
+  before launch.
+- `.reviews/IP-06C-D-E_integration/round_11_integrity_preflight_failure_01.json` —
+  Preserve the first preparation gate's checker failures (local clone origin
+  metadata and CLI version string parsing); Copilot was not started and no
+  review attempt was consumed.
+- `.reviews/IP-06C-D-E_integration/round_11_integrity_preflight_failure_02.json` —
+  Preserve the second preparation check's incorrect carried-history path
+  expectation; Copilot was not started and no review attempt was consumed.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the
+  failed preparation gates, corrected package paths, and the still-unconsumed
+  R11 attempt.
+- `CHANGELOG.md` — Record the R11 preflight failures and correction checkpoint.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record that the
+  fresh R11 snapshot is prepared and attempt 11/20 remains pending its final
+  integrity gate.
+- `CHANGELOG.md` — Record R11 snapshot preparation and its pending integrity
+  gate.
+- `.reviews/IP-06C-D-E_integration/round_11_invocation_prepared.json`,
+  `round_11_invocation_started.json`, and the matching snapshot records — Bind
+  the exact mandatory Copilot arguments, passing revision-04 gate, isolated
+  working directory, and start of combined attempt 11/20.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the
+  running R11 invocation and its required independent report/integrity checks.
+- `CHANGELOG.md` — Record launch of the authorized combined R11 review.
+- `.reviews/IP-06C-D-E_integration/round_11_review.md`,
+  `round_11_stderr.log`, `round_11_exit_status.txt`, `round_11_invocation.json`,
+  and invocation preparation/start records — Preserve completed attempt 11/20,
+  its exact Copilot configuration, exit 0, and original report.
+- `.reviews/IP-06C-D-E_integration/round_11_report_protocol_validation_revision_01.json`
+  and `round_11_report_protocol_validation.json` — Preserve the initial local
+  step-ID string-check mismatch, then validate the report's nine ordered
+  sections, combined step identity, single final verdict, and report hash.
+- `.reviews/IP-06C-D-E_integration/round_11_integrity_after.json` and
+  `round_11_generated_cache_inventory.json` — Verify all 85 candidate files
+  and 1,356 hash-listed inputs remained unchanged, with no generated caches.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the R11
+  FAIL report, preserved attempt count, post-invocation integrity, and required
+  independent finding assessment before source edits.
+- `CHANGELOG.md` — Record R11's report, protocol validation, and post-invocation
+  integrity checkpoint.
+
+## 2026-12-12
+
+- `.reviews/IP-06C-D-E_integration/round_07_review.md`,
+  `round_07_stderr.log`, `round_07_exit_status.txt`, and R07 invocation records
+  — Preserve attempt 7/20's empty report and CLI session-construction failure;
+  no provider/model review or content verdict occurred.
+- `.reviews/IP-06C-D-E_integration/round_07_integrity_after.json` and
+  `round_07_assessment.md` — Verify all 85 candidate and 1,089 input hashes
+  remained unchanged and classify the attempt as setup-only before retry.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record R07's
+  consumed setup failure and combined R08 as the next attempt, using the
+  historical managed session-registration route with Copilot sandbox enabled.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the
+  pre-launch R08 package correction: all 1,162 inputs were hash-checked, but
+  the bundle was outside Copilot's sandbox root. No review attempt started;
+  preserve the first gate and prepare a fresh self-contained snapshot.
+- `CHANGELOG.md` — Record the R08 package correction and unchanged attempt count.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record that
+  R08's first self-contained revision had a stale CLI working-directory value
+  and a no-invocation checker failure; bind revision 02 as the current passing
+  1,179-input snapshot, with attempt 8 still next.
+- `.reviews/IP-06C-D-E_integration/round_08_review_inputs_revision_02/` and
+  `snapshot_round_08_revision_02/.reviews/IP-06C-D-E_integration/round_08_review_inputs/`
+  — Preserve the prior setup gate, refresh the CLI configuration and prompt,
+  include current coordinator documents, and place all read-only inputs inside
+  the sandbox root.
+- `.reviews/IP-06C-D-E_integration/round_08_candidate_manifest_revision_02.json`,
+  `round_08_review_input_manifest_revision_02.json`, `round_08_prompt_revision_02.md`,
+  `round_08_cli_config_revision_01.json`, `round_08_integrity_pre_invocation_revision_02.json`,
+  and `round_08_snapshot_build_summary_revision_02.json` — Bind the exact
+  five-path candidate, 1,179 read-only inputs, actual isolated working
+  directory, required Copilot settings, and passing pre-invocation checks.
+- `CHANGELOG.md` — Record the R08 revision-02 preparation checkpoint.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record that
+  the passing R08 revision-02 gate is being followed by a final input-bundle
+  revision 03 refresh for this checkpoint; preserve attempt 8/20 as unconsumed
+  until the containment-aware revision-03 gate passes.
+- `CHANGELOG.md` — Record the final R08 input-bundle revision 03 checkpoint.
+- `.reviews/IP-06C-D-E_integration/round_08_review.md`,
+  `round_08_stderr.log`, `round_08_exit_status.txt`, `round_08_invocation.json`,
+  and invocation preparation/start records — Preserve completed integration
+  attempt 8/20, its exit-0 Copilot invocation, and final `VERDICT: FAIL`.
+- `.reviews/IP-06C-D-E_integration/round_08_report_protocol_validation.json`,
+  `round_08_integrity_after.json`, and `round_08_generated_cache_inventory.json`
+  — Verify the nine-section/final-verdict protocol and unchanged 85-file
+  candidate, exact five-path diff, 1,186 inputs, R07 history, and Owner draft.
+- `.reviews/IP-06C-D-E_integration/round_08_assessment.md` — Classify R08-F01
+  as a valid live replay residual related to R06-F04's distinct public replay
+  defect; record the independent reproduction and justified FAIL before any
+  implementation changes.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the
+  R08 result, post-review integrity, attempt counter, and remediation/self-
+  review/six-suite validation as the next integration checkpoint.
+- `peach/runner.py` and `tests/test_runner_recovery.py` — Require a retained
+  handover attempt record during live replay after accepted-stage recovery;
+  add recovered rejection coverage and preserve unrecovered four-reference
+  legacy support in live replay.
+- `.reviews/IP-06C-D-E_integration/round_08_remediation_revision_02_self_review_20261212.md`,
+  `round_08_remediation_revision_02_tests.log`, and
+  `round_08_remediation_revision_02_exit_status.txt` — Record focused recovered
+  and legacy checks and the passing 419-test six-suite run; preserve the
+  interrupted formatting-failure run separately.
+- `.reviews/IP-06C-D-E_integration/round_08_remediation_revision_02_static_checks.log`
+  and `round_08_remediation_revision_02_static_checks_exit_status.txt` — Record
+  passing Ruff lint/format, compileall, and whitespace checks.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record completed
+  R08-F01 remediation and fresh R09 as the next combined review at attempt 9/20.
+- `CHANGELOG.md` — Record R08-F01 remediation and validation.
+- `.reviews/IP-06C-D-E_integration/snapshot_round_09/` — Build the fresh
+  isolated integration snapshot from the verified branch and HEAD, overlay
+  exactly five candidate paths, and contain the read-only review bundle under
+  the snapshot's sandbox root.
+- `.reviews/IP-06C-D-E_integration/round_09_prompt_revision_02.md`,
+  `round_09_owner_approval.json`, `round_09_cli_config.json`,
+  `round_09_cli_version.txt`, and `round_09_cli_help.txt` — Bind the combined
+  R09 review scope, explicit fresh-snapshot approval, and required Copilot
+  CLI settings.
+- `.reviews/IP-06C-D-E_integration/round_09_candidate_manifest_revision_01.json`,
+  `round_09_review_input_manifest_revision_01.json`, and
+  `round_09_integrity_pre_invocation_revision_01.json` — Preserve the first
+  preflight attempt and its checker-only false failures; no Copilot process
+  started and no review attempt was consumed at that checkpoint.
+- `.reviews/IP-06C-D-E_integration/round_09_preparation_gate_assessment_revision_01_20261212.md`
+  and `round_09_snapshot_build_summary_revision_01.json` — Classify the
+  initial status-parser and history-path checks as preparation checker errors.
+- `.reviews/IP-06C-D-E_integration/round_09_candidate_manifest_revision_02.json`,
+  `round_09_review_input_manifest_revision_02.json`,
+  `round_09_integrity_pre_invocation_revision_02.json`, and
+  `round_09_snapshot_build_summary_revision_02.json` — Verify the corrected
+  85-file candidate, exact five-path diff, 1,254 sandbox-contained inputs,
+  full R01–R08 history, Owner-draft hash, and required CLI settings.
+- `.reviews/IP-06C-D-E_integration/round_09_invocation_prepared.json` — Record
+  the exact R09 command and passing pre-invocation gate before launch.
+- `.reviews/IP-06C-D-E_integration/round_09_auto_review_rejection.json`,
+  `round_09_no_copilot_report_or_stderr.txt`, `round_09_exit_status.txt`,
+  `round_09_integrity_after_auto_review_rejection.json`, and
+  `round_09_assessment.md` — Preserve the automatic approval rejection before
+  process creation, classify R09 as setup-blocked with no content verdict,
+  consume attempt 9/20, and confirm the isolated candidate and inputs remain
+  unchanged.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the
+  R09 setup rejection, unchanged-snapshot integrity, external authorization
+  blocker, and R10 as the next attempt only after explicit approval.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the
+  Owner's explicit authorization to send the five candidate paths and the
+  1,254 read-only inputs to GitHub Copilot, with R10 as the next attempt.
+- `CHANGELOG.md` — Record R09 snapshot preparation, both preflight revisions,
+  the automatic approval rejection, and the Owner's subsequent external
+  transmission authorization for R10.
+- `CHANGELOG.md` — Record R08's review, assessment, and next action.
+- `CHANGELOG.md` — Record the R07 setup outcome and R08 continuation checkpoint.
+
+- `.reviews/IP-06C-D-E_integration/snapshot_round_07` — Create a fresh clone
+  bound to branch `implementation` at HEAD `b141827272f324f51b0286f2ccc8f7dd9a381425`
+  and overlay exactly the five implementation candidate paths.
+- `.reviews/IP-06C-D-E_integration/round_07_candidate_manifest.json`,
+  `round_07_prompt.md`, `round_07_owner_approval.json`, and the R07 CLI
+  version/help/config records — Bind combined attempt 7/20, the exact candidate,
+  the Owner's fresh-snapshot approval, and the required Copilot settings.
+- `.reviews/IP-06C-D-E_integration/round_07_review_inputs/` and
+  `round_07_review_input_manifest.json` — Carry the verified R06 input bundle
+  and latest instructions, status, R06 report/assessment/integrity/test and
+  self-review evidence, plus the read-only Owner draft.
+- `.reviews/IP-06C-D-E_integration/round_07_integrity_pre_invocation.json` and
+  `round_07_integrity_pre_invocation.log` — Preserve the preliminary passing
+  package gate before the final progress-context refresh.
+- `.reviews/IP-06C-D-E_integration/round_07_integrity_pre_invocation_revision_01.json`
+  and its log — Record the final post-refresh package gate for 85 tracked
+  files, five candidate paths, and the hash-listed input set.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record R06
+  validation completion and the prepared R07 snapshot/invocation checkpoint.
+- `CHANGELOG.md` — Record the R07 package preparation and progress update.
+
+- `peach/runner.py` — Bind accepted-stage recovery checkpoints to the immediate
+  confirmed-plan next step before recording a resume, preserve that target in
+  checkpoint format 5, and allocate a distinct handover attempt after an
+  interrupted unstarted handover.
+- `peach/report.py` — Validate the exact recovery request schema and accepted
+  policy actor/authority, bind checkpoint attempt/recipient to the committed
+  handover lineage, and require attempt-record evidence for recovered
+  handovers while preserving unrecovered legacy replay.
+- `tests/test_runner_recovery.py` — Add regressions for altered request and
+  checkpoint lineage, forged recovery identity, missing recovered attempt
+  records, legacy unrecovered replay, interrupted attempt identity, and
+  changed-next-step rejection before state/audit mutation.
+- `.reviews/IP-06C-D-E_integration/round_06_revision_01_self_review_20261212.md` —
+  Record finding-by-finding R06 remediation review, historical regression
+  coverage, synthetic verification limits, and the R07 next action.
+- `.reviews/IP-06C-D-E_integration/round_06_revision_01_tests.log` and
+  `round_06_revision_01_tests_exit_status.txt` — Preserve the six-suite pass
+  of 418 tests in 1545.906 seconds, exit 0.
+- `.reviews/IP-06C-D-E_integration/round_06_revision_01_static_checks.log`,
+  its exit status, and `round_06_revision_01_static_checks_revision_02.log` —
+  Preserve the broad formatting check and temporary extraction probe before
+  correction; neither is represented as a passing gate.
+- `.reviews/IP-06C-D-E_integration/round_06_revision_01_static_checks_revision_03.log`
+  and its exit status — Record the final passing Ruff lint/format checks,
+  compileall, diff check, baseline formatting comparison, and Owner-draft hash.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record R06
+  remediation/self-review completion, six-suite evidence, static-check scope,
+  and combined R07 preparation at attempt 7/20.
+- `CHANGELOG.md` — Record R06 remediation, regression evidence, self-review,
+  static-check corrections, and progress updates.
+
+- `.reviews/IP-06C-D-E_integration/round_06_assessment.md` — Independently
+  validate all six R06 findings, confirm the justified FAIL verdict, compare
+  findings with R01–R05/C/D/E history, and record the remediation decision.
+- `.reviews/IP-06C-D-E_integration/round_06_report_protocol_validation.json` —
+  Verify the nine report sections, sole final verdict, and report hash without
+  changing Copilot's original report.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record R06's
+  completed assessment, 6/20 attempt count, reproduced findings, and next
+  remediation/R07 checkpoint.
+- `CHANGELOG.md` — Record the R06 assessment and progress update.
+
+
+- `.reviews/IP-06C-D-E_integration/round_06_invocation_started.json` — Record
+  the fresh R06 Copilot process, session ID 82659, exact command settings,
+  isolated snapshot cwd, final pre-invocation gate, and manifest/prompt hashes.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Mark combined
+  R06 in progress and record the required wait-for-natural-completion and
+  post-invocation integrity checkpoint.
+- `CHANGELOG.md` — Record the R06 launch and progress updates, including this
+  changelog entry.
+
+- `.reviews/IP-06C-D-E_integration/round_06_integrity_pre_invocation.json` and
+  `round_06_snapshot_build_summary.json` — Record the passing R06 package gate
+  for 85 tracked files, exactly five candidate paths, 1,036 read-only inputs,
+  repository identity, prompt/approval/manifests, preserved Owner draft, and
+  the bundled IP-06C R32 final gate.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the
+  passing R06 pre-invocation gate and pending fresh Copilot invocation.
+- `CHANGELOG.md` — Record the R06 integrity checkpoint and progress updates,
+  including this changelog entry.
+
+- `.reviews/IP-06C-D-E_integration/round_06_owner_approval.json`,
+  `round_06_cli_version.txt`, `round_06_cli_help.txt`, and
+  `round_06_cli_config.json` — Record the Owner's approval for one fresh
+  combined R06 snapshot and verification of Copilot CLI 1.0.125 with the
+  required model, reasoning, permission, sandbox, and trust-folder settings.
+- `.reviews/IP-06C-D-E_integration/snapshot_round_06` and
+  `round_06_review_inputs/` — Build a fresh isolated clone at the verified
+  branch/HEAD with exactly five candidate paths; carry current read-only
+  instructions/status and full relevant R01–R05 and C/D/E review history,
+  including R05 remediation evidence and the IP-06C R32 final integrity gate.
+- `.reviews/IP-06C-D-E_integration/round_06_candidate_manifest.json` and
+  `round_06_prompt.md` — Record the exact combined candidate, preserved Owner
+  draft classification, repository identity, attempt 6/20, and full-step R06
+  review protocol.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record Owner
+  approval, R06 snapshot construction, exact candidate scope, carried history,
+  and the pending final input-manifest/integrity gate.
+- `CHANGELOG.md` — Record the combined R06 package preparation and progress
+  updates, including this changelog entry.
+
+- `tests/test_runner_recovery.py` — Correct the historical checkpoint format 1
+  and 2 fixtures by removing the format-4-only recipient-scope field, keeping
+  the migration tests aligned with each exact persisted schema.
+- `.reviews/IP-06C-D-E_integration/round_05_revision_02_self_review_20261212.md`
+  — Record R05-F01–F04 remediation review, historical regression checks, the
+  failed-then-corrected legacy fixture run, final six-suite results, and
+  remaining synthetic qualification limits.
+- `.reviews/IP-06C-D-E_integration/round_05_revision_01_tests.log` and
+  `round_05_revision_01_tests_exit_status.txt` — Preserve the full-suite run
+  that exposed the two stale legacy checkpoint fixtures.
+- `.reviews/IP-06C-D-E_integration/round_05_revision_02_tests.log`,
+  `round_05_revision_02_tests_exit_status.txt`,
+  `round_05_revision_02_focused_legacy_tests.log`, and
+  `round_05_revision_02_focused_legacy_tests_exit_status.txt` — Record the
+  corrected six-suite pass (414 tests) and focused format 1/2 migration pass.
+- `.reviews/IP-06C-D-E_integration/round_05_revision_02_static_checks.log` and
+  `round_05_revision_02_static_checks_exit_status.txt` — Record passing Ruff
+  lint, changed-file formatting, compileall, diff, and Owner-draft hash checks.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Mark R05
+  remediation and self-review complete, preserve the failed initial run and
+  corrected 414-test result, and set combined R06 at attempt 6/20 as next.
+- `CHANGELOG.md` — Record the R05 self-review, test evidence, fixture schema
+  correction, and progress updates, including this changelog entry.
+
+- `peach/runner.py` — Bind recipient scope in recovery checkpoint format 4;
+  preserve the handover attempt ID on accepted-stage retries without durable
+  output records; retain returned packet/receipt and attempt records across
+  plan drift; and make checkpoint-time artifact publication best-effort with a
+  bounded retry so persistent failures retain handover attempt/preflight
+  lineage.
+- `peach/report.py` — Validate canonical persisted recovery-attestation claims
+  against the accepted policy, request digest, checkpoint, recovery action,
+  actor, and handover recipient during public lifecycle replay; read prior
+  checkpoint v3 records as unbound legacy recovery evidence.
+- `tests/test_runner_recovery.py` — Add regressions for persistent packet
+  publication, forged recovery attestations, plan-drift output reuse, and
+  changed-recipient rejection; retain the one-time publication and transition
+  failure coverage.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record R05's
+  four validated findings, the remediation in progress, focused-test evidence,
+  and the pending integrated validation gate.
+- `CHANGELOG.md` — Record the R05 remediation checkpoint, including this
+  changelog entry.
+
+- `.reviews/IP-06C-D-E_integration/round_05_assessment.md` — Validate the
+  completed combined R05 `FAIL` before remediation; classify and reproduce
+  persistent handover-publication lineage loss, unbound recovery-attestation
+  report replay, handover re-execution after plan drift, and recipient-scope
+  changes on accepted-stage retry. Compare with R04 and prior C/D/E findings.
+- `.reviews/IP-06C-D-E_integration/round_05_report_protocol_validation.json`,
+  `round_05_generated_cache_inventory.json`, and
+  `round_05_post_review_cleanup.json` — Record the nine-section/final-verdict
+  check and inventory/cleanup of the ignored Copilot-generated Ruff cache.
+- `.reviews/IP-06C-D-E_integration/round_05_review.md`,
+  `round_05_invocation_started.json`, `round_05_stderr.log`,
+  `round_05_exit_status.txt`, and `round_05_integrity_after.json` — Preserve
+  the original combined review, exact invocation, exit 0, organization-policy
+  stderr, and passing post-invocation snapshot/input integrity.
+- `.reviews/EXECUTION_STATE.md` — Mark combined R05 attempt 5/20 consumed with
+  a justified FAIL, assessment and verification evidence; set remediation and
+  combined R06 as the next authorized action.
+- `docs/PROJECT_CONTEXT.md` — Update the active combined status from R05 in
+  progress to R05 FAIL assessed, with validated findings and the next gate.
+- `CHANGELOG.md` — Record the R05 assessment, protocol/cache records, and
+  progress-document updates, including this changelog entry.
+
+- `.reviews/IP-06C-D-E_integration/round_05_invocation_started.json` — Bind
+  combined integration attempt 5/20 to its passing final integrity gate,
+  five-path candidate, read-only input manifest, prompt hash, exact Copilot
+  configuration, isolated working directory, and process session.
+- `.reviews/EXECUTION_STATE.md` — Record that combined R05 started with the
+  required Copilot settings and that its report is pending natural completion.
+- `docs/PROJECT_CONTEXT.md` — Update the active status to combined R05 review
+  in progress and retain its final gate and attempt number.
+- `CHANGELOG.md` — Record the R05 invocation start and progress updates,
+  including this changelog entry.
+
+- `.reviews/IP-06C-D-E_integration/round_05_integrity_pre_invocation_revision_03.json`
+  and `round_05_snapshot_build_summary.json` — Record the third passing R05
+  package gate after the second progress-copy refresh, with 989 hash-listed
+  input files and the exact five-path candidate diff.
+- `.reviews/EXECUTION_STATE.md` — Preserve the sequence of R05 preflight and
+  passing gates, the exact attempt 5/20, and the combined-only next action.
+- `docs/PROJECT_CONTEXT.md` — Update the active status to three passing R05
+  integrity revisions and the final pre-invocation refresh checkpoint.
+- `CHANGELOG.md` — Record the third R05 gate and progress updates, including
+  this changelog entry.
+
+- `.reviews/IP-06C-D-E_integration/round_05_integrity_pre_invocation_revision_02.json`
+  — Preserve the second passing pre-invocation gate after the progress-copy
+  refresh, covering the exact five-path diff, 973 input hashes/modes, repository
+  identity, and Owner-draft hash.
+- `.reviews/EXECUTION_STATE.md` — Record the two passing R05 package gates,
+  preserve the initial preflight false failure, and require one final gate after
+  the latest status-copy refresh.
+- `docs/PROJECT_CONTEXT.md` — Record that R05 integrity revisions 01 and 02
+  passed and that the current input count is in the final build summary.
+- `CHANGELOG.md` — Record the second R05 package gate and progress updates,
+  including this changelog entry.
+
+- `.reviews/IP-06C-D-E_integration/round_05_prompt.md`,
+  `round_05_owner_approval.json`, `round_05_cli_config.json`,
+  `round_05_cli_help.txt`, and `round_05_cli_version.txt` — Prepare the
+  tailored combined R05 prompt, carry forward the current authorization for
+  the existing review-fix loop, and verify the required Copilot CLI settings.
+- `.reviews/IP-06C-D-E_integration/round_05_candidate_manifest.json`,
+  `round_05_review_input_manifest.json`,
+  `round_05_snapshot_build_summary.json`, and `snapshot_round_05/` — Build a
+  fresh isolated snapshot at the verified HEAD with exactly five candidate
+  paths and 957 read-only inputs, including R04 findings/remediation evidence
+  and the preserved Owner draft classification.
+- `.reviews/IP-06C-D-E_integration/round_05_integrity_pre_invocation_revision_01.json`
+  — Record the corrected passing package gate for tracked candidate/input
+  hashes and modes, repository identity, exact diff, and draft preservation.
+- `.reviews/IP-06C-D-E_integration/round_05_candidate_manifest_preflight_failure_01.json`,
+  `round_05_review_input_manifest_preflight_failure_01.json`, and
+  `round_05_snapshot_build_summary_preflight_failure_01.json` — Preserve the
+  original package metadata from the order-only preflight false failure.
+- `.reviews/EXECUTION_STATE.md` — Record the 957-input R05 package and passing
+  corrected gate, retaining the no-attempt preflight failure.
+- `docs/PROJECT_CONTEXT.md` — Update the active status to the prepared R05
+  snapshot and final-gate checkpoint.
+- `CHANGELOG.md` — Record the R05 snapshot, review prompt, authorization,
+  manifests, and progress updates, including this changelog entry.
+
+- `.reviews/IP-06C-D-E_integration/round_05_integrity_preflight_failure_01.json`
+  and `round_05_integrity_preflight_assessment_01.md` — Preserve the local
+  R05 preflight false alarm caused by comparing sorted candidate paths against
+  an unsorted manifest list; record that no Copilot invocation started and
+  attempt 5/20 was not consumed.
+- `.reviews/EXECUTION_STATE.md` — Record the initial R05 checker issue, the
+  unchanged five-path snapshot, and the requirement for a corrected passing
+  gate.
+- `docs/PROJECT_CONTEXT.md` — Update the active status to R05 packaging with
+  the order-comparison preflight failure and next check.
+- `CHANGELOG.md` — Record the R05 preflight assessment and progress updates,
+  including this changelog entry.
+
+- `peach/runner.py` — Add authenticated `step_accepted` retry recovery that
+  reloads accepted decision/review/handback evidence and resumes handover only;
+  preserve commit-time handover attempt, preflight, packet, and receipt lineage,
+  reuse verified outputs on retry, and treat an exact already-committed
+  transition as success.
+- `peach/report.py` — Replay the narrow accepted-stage recovery lifecycle in
+  final reports and validate the optional fifth handover attempt-record
+  reference while retaining legacy event compatibility.
+- `tests/test_runner_recovery.py` — Cover accepted handover retry without
+  replaying prior stages, publication/transition failure recovery, duplicate
+  transition prevention, switch/replacement rejection, candidate and plan
+  drift, and changed coder-session preflight.
+- `.reviews/IP-06C-D-E_integration/round_04_revision_07_self_review_20261212.md`
+  — Record the R04 remediation review, historical findings comparison,
+  integration replay review, verification evidence, and remaining qualification
+  limits.
+- `.reviews/IP-06C-D-E_integration/round_04_revision_01_tests.log` and
+  `round_04_revision_01_tests_exit_status.txt` — Preserve the initial six-suite
+  run that exposed five self-review failures before correction.
+- `.reviews/IP-06C-D-E_integration/round_04_revision_02_tests.log` and
+  `round_04_revision_02_tests_exit_status.txt` — Record the corrected six-suite
+  run: 408 tests passed in 1465.449 seconds.
+- `.reviews/IP-06C-D-E_integration/round_04_revision_03_focused_tests.log`,
+  `round_04_revision_03_focused_tests_exit_status.txt`,
+  `round_04_revision_04_drift_tests.log`, and
+  `round_04_revision_04_drift_tests_exit_status.txt` — Record five handover
+  recovery tests and two accepted-stage plan/session drift tests passing.
+- `.reviews/IP-06C-D-E_integration/round_04_revision_05_static_checks_failure.log`
+  and `round_04_revision_05_static_checks_failure_exit_status.txt` — Preserve
+  the initial format-check failure after adding the two boundary tests.
+- `.reviews/IP-06C-D-E_integration/round_04_revision_06_static_checks.log` and
+  `round_04_revision_06_static_checks_exit_status.txt` — Record passing Ruff
+  lint/format, compileall, diff, and Owner-draft hash checks.
+- `.reviews/EXECUTION_STATE.md` — Record R04 remediation/self-review completion,
+  the five-path R05 candidate, and the next combined attempt 5/20.
+- `docs/PROJECT_CONTEXT.md` — Update the active integration status to R04
+  remediation complete and combined R05 preparation.
+- `CHANGELOG.md` — Record the R04 remediation, tests, self-review evidence, and
+  progress updates, including this changelog entry.
+
+
+- `.reviews/IP-06C-D-E_integration/round_04_review.md`,
+  `round_04_stderr.log`, `round_04_exit_status.txt`, `round_04_invocation.json`,
+  and `round_04_report_protocol_validation.json` — Preserve the completed combined
+  R04 Copilot review, exit 0, exact invocation, and sole final `VERDICT: FAIL`.
+- `.reviews/IP-06C-D-E_integration/round_04_integrity_after.json` and
+  `round_04_integrity_after_revision_01.json` — Record passing post-review
+  candidate/input/snapshot integrity and preserve the preliminary checker result
+  whose mode/status comparisons were corrected.
+- `.reviews/IP-06C-D-E_integration/round_04_assessment.md` — Validate R04-F01 as
+  the in-scope R28-F01 post-acceptance recovery gap and R04-F02 as a commit-time
+  residual of R28-F02; approve focused remediation before combined R05.
+- `.reviews/EXECUTION_STATE.md` — Record R04's justified FAIL at attempt 4/20,
+  the assessment, and combined R05 as the next attempt after remediation.
+- `docs/PROJECT_CONTEXT.md` — Update the current combined review status to R04
+  FAIL and record the R05 action and limits.
+- `CHANGELOG.md` — Record the R04 review, assessment, integrity, and progress
+  updates, including this changelog entry.
+
+
+- .reviews/IP-06C-D-E_integration/round_04_invocation_started.json and
+  round_04_invocation.json — Record the fresh combined R04 Copilot process, Owner approval, exact argument vector, snapshot, and manifest hashes.
+- .reviews/EXECUTION_STATE.md — Mark combined R04 attempt 4/20 as in progress with the required settings and wait instruction.
+- docs/PROJECT_CONTEXT.md — Record that the combined R04 process started and no verdict is available yet.
+- CHANGELOG.md — Record the R04 invocation start and progress-document updates, including this changelog entry.
+
+
+- .reviews/IP-06C-D-E_integration/round_04_integrity_pre_invocation.json and
+  round_04_snapshot_build_summary.json — Record the passing final R04 gate for 85 candidate files, 893 read-only inputs, the exact four-path diff, Owner approval, and required Copilot configuration.
+- .reviews/EXECUTION_STATE.md — Record the passing R04 pre-invocation gate and attempt 4/20.
+- docs/PROJECT_CONTEXT.md — Record the R04 package gate result and pending invocation.
+- CHANGELOG.md — Record the R04 gate and progress-document updates, including this changelog entry.
+
+
+- .reviews/IP-06C-D-E_integration/round_04_candidate_manifest.json,
+  round_04_review_input_manifest.json, round_04_prompt.md, round_04_cli_config.json,
+  and snapshot_round_04/ — Prepare fresh combined integration attempt 4/20 with the exact four candidate paths, R02/R03 setup-failure history, Owner approval record, and R32 final integrity gate.
+- .reviews/IP-06C-D-E_integration/round_04_owner_approval.json — Bind the Owner's approval to the fresh isolated snapshot and required Copilot configuration.
+- .reviews/EXECUTION_STATE.md — Record Owner approval and R04 package preparation at attempt 4/20.
+- docs/PROJECT_CONTEXT.md — Update the active status to the R04 package and pending final gate.
+- CHANGELOG.md — Record R04 package preparation and progress-document updates, including this changelog entry.
+
+
+- .reviews/IP-06C-D-E_integration/round_04_owner_approval.json — Record the Owner's explicit approval to send a fresh isolated snapshot and read-only review inputs to GitHub Copilot using the required combined-review configuration.
+- .reviews/EXECUTION_STATE.md — Record Owner approval and combined R04 preparation at attempt 4/20.
+- docs/PROJECT_CONTEXT.md — Update the active status from approval blocker to authorized R04 preparation.
+- CHANGELOG.md — Record the Owner decision and progress-document updates, including this changelog entry.
+
+
+- .reviews/IP-06C-D-E_integration/round_03_invocation_started.json,
+  round_03_invocation.json, round_03_auto_review_rejection.json,
+  round_03_exit_status.txt, and round_03_report_protocol_validation.json — Record that automatic approval rejected the elevated Copilot command before process start, with no report or content verdict.
+- .reviews/IP-06C-D-E_integration/round_03_integrity_after_auto_review_rejection.json — Confirm candidate/input hashes and the exact four-path snapshot diff remain unchanged after the rejected launch.
+- .reviews/IP-06C-D-E_integration/round_03_assessment.md — Classify attempt 3/20 as an automatic-approval execution blocker and preserve the requirement for explicit Owner approval before another external review invocation.
+- .reviews/EXECUTION_STATE.md — Record the R03 rejection, preserved integrity, and R04 as the next combined attempt only after approval.
+- docs/PROJECT_CONTEXT.md — Update the active review status to the approval blocker and next combined R04.
+- CHANGELOG.md — Record the R03 automatic-approval rejection and progress updates, including this changelog entry.
+
+
+- .reviews/IP-06C-D-E_integration/round_03_candidate_manifest.json,
+  round_03_review_input_manifest.json, round_03_prompt.md, round_03_cli_config.json,
+  and snapshot_round_03/ — Prepare a fresh combined R03 snapshot with the exact four candidate paths, 865 read-only inputs, the R02 setup-failure record, and the final R32 integrity gate.
+- .reviews/IP-06C-D-E_integration/round_03_integrity_pre_invocation_revision_01.json — Preserve the passing R03 package gate before the final progress-document refresh.
+- .reviews/EXECUTION_STATE.md — Record that R02 attempt 2/20 was a session-ownership setup failure and that the combined R03 package is ready at attempt 3/20.
+- docs/PROJECT_CONTEXT.md — Update the current status to the R03 package and passing preflight, while retaining the managed session-registration recovery route.
+- CHANGELOG.md — Record R03 package preparation and progress-document updates, including this changelog entry.
+
+
+- .reviews/IP-06C-D-E_integration/round_02_candidate_manifest.json,
+  round_02_review_input_manifest.json, round_02_prompt.md, round_02_snapshot_build_summary.json,
+  and snapshot_round_02/ — Prepare the isolated combined C/D/E candidate at the verified HEAD with exactly four implementation changes, 838 read-only inputs, and the final IP-06C R32 integrity gate.
+- .reviews/IP-06C-D-E_integration/round_02_integrity_preflight_failure_01.json — Preserve a local preflight failure that detected clone-origin metadata pointing at the source path; no Copilot invocation occurred at that checkpoint.
+- .reviews/IP-06C-D-E_integration/round_02_integrity_pre_invocation.json,
+  round_02_integrity_pre_invocation_revision_01.json, and round_02_integrity_after.json — Preserve the passing final preflight, the earlier passing gate before the state refresh, and successful post-invocation candidate/input integrity verification.
+- .reviews/IP-06C-D-E_integration/round_02_invocation_started.json,
+  round_02_invocation.json, round_02_review.md, round_02_stderr.log,
+  round_02_exit_status.txt, and round_02_report_protocol_validation.json — Record the exact required Copilot configuration, failed session-ownership setup, empty report, and exit status 1 for consumed integration attempt 2/20.
+- .reviews/IP-06C-D-E_integration/round_02_assessment.md — Classify R02 as an invocation setup failure with no content verdict and document the established managed elevated session-registration route for combined R03.
+- .reviews/EXECUTION_STATE.md — Record the consumed R02 attempt, preserved candidate/input integrity, and combined R03 as the next review.
+- docs/PROJECT_CONTEXT.md — Update the current integration status to the R02 setup failure and the combined R03 recovery route.
+- CHANGELOG.md — Record the R02 package, setup failure, integrity evidence, and progress-document updates, including this changelog entry.
+
+
+- `peach/runner.py` — Filter the full accumulated checkpoint evidence tuple at `_pause()` publication and clear pointer fields whose evidence references are unavailable; retain valid source-linked plan-drift lineage.
+- `peach/candidate.py` — Add `inspect_candidate_seal()` for immutable seal/blob metadata inspection, including quarantined historical seals, without admitting them for active use.
+- `tests/test_runner_stages.py` — Cover unavailable non-handback evidence during plan-drift checkpointing, omission of ordinary artifact/cross-workspace candidate identities, and retention of quarantined same-workspace historical lineage.
+- `tests/test_runner_recovery.py` — Preserve the combined integration R01 qualified recovery and Owner-replacement regressions in the current four-path candidate.
+- `.reviews/IP-06C/round_32_review.md`, `round_32_assessment.md`, `round_32_invocation.json`, `round_32_exit_status.txt`, `round_32_stderr.log`, and `round_32_integrity_*.json` — Preserve consumed IP-06C attempt 32/40, its FAIL report, validated findings, invocation, and integrity evidence; record that the final gate was missing from Copilot's snapshot.
+- `.reviews/IP-06C/round_32_candidate_manifest.json`, `round_32_prompt.md`, `round_32_prompt_revision_02.md`, `round_32_review_input_manifest_revision_01.json`, `round_32_cli_config*.json`, and `round_32_generated_cache_inventory.json` — Preserve the R32 candidate/input package, exact requested Copilot configuration, prompt revisions, and generated-cache inventory.
+- `.reviews/IP-06C-D-E_integration/round_01_revision_09_self_review_tests.log` and `round_01_revision_09_self_review_exit_status.txt` — Preserve the failed over-strict freshness implementation run that was rejected during self-review.
+- `.reviews/IP-06C-D-E_integration/round_01_revision_10_self_review_20261212.md`, `round_01_revision_10_self_review_tests.log`, `round_01_revision_10_self_review_exit_status.txt`, and `round_01_revision_10_candidate_seal_tests.log` — Record the final R32 remediation self-review and its full/focused regression evidence.
+- `.reviews/IP-06C-D-E_integration/round_01_revision_11_focused_final_tests.log` and `round_01_revision_11_focused_final_tests_exit_status.txt` — Preserve the final 13-test rerun after restoring the minimal candidate-module diff.
+- `.reviews/IP-06C-D-E_integration/round_02_handover_20261212.md` — Provide the ready-to-paste new-session prompt for exactly one combined IP-06C/IP-06D/IP-06E integration review R02, attempt 2/20, with Copilot model `mai-code-2-flash`, reasoning `max`, permission `allow-all`, and the required longer wait.
+- `.reviews/EXECUTION_STATE.md` — Replace the stale active checkpoint with R32's two validated findings/fixes, final test evidence, preserved counters, R02 combined-review direction, and R32 snapshot limitation.
+- `docs/PROJECT_CONTEXT.md` — Update current status and next action to the single combined R02 review; mark older status sections as historical and superseded.
+- `CHANGELOG.md` — Record R32 remediation, tests, self-review artifacts, handover prompt, and status-document updates, including this changelog entry.
+
+- `.reviews/IP-06C/round_31_review.md`, `round_31_stderr.log`, and `round_31_exit_status.txt` — Preserve the original empty stdout report, session-ownership registration error, and exit status 1 for consumed setup-only attempt 31/40.
+- `.reviews/IP-06C/round_31_assessment.md` — Classify R31 as an invocation setup failure with no independent verdict or implementation findings; document the verified managed elevated session-registration retry route for R32.
+- `.reviews/IP-06C/round_31_invocation_started.json` and `round_31_invocation.json` — Bind the exact `mai-code-2-flash` / `max` / `allow-all` non-interactive Copilot command, sandbox/trust-folder flags, snapshot, prompt and input hashes, and failed session construction.
+- `.reviews/IP-06C/round_31_integrity_after_invocation_failure_01.json` and `round_31_report_protocol_validation.json` — Confirm all 85 candidate and 837 input files remain unchanged, preserve the exact three-path diff, and record that the empty report has no verdict.
+- `.reviews/IP-06C/round_31_integrity_pre_invocation.json` and `round_31_integrity_pre_invocation_revision_02.json` — Preserve two no-attempt gate failures: stale current-document input copies in the first package and a bundle-relative path-base error in the second checker.
+- `.reviews/IP-06C/round_31_integrity_pre_invocation_revision_03.json` — Record the passing final gate for 85 candidate files, 837 read-only inputs, source-copy hashes, exact CLI settings, prompt/manifest binding, and isolated working directory.
+- `.reviews/IP-06C/round_31_candidate_manifest.json`, `round_31_candidate_manifest_revision_01.json`, and `round_31_candidate_manifest_revision_03.json`–`revision_05.json` — Preserve candidate manifest corrections, culminating in revision 05 with bundle-relative external source-copy paths and the Owner-preserved draft classification.
+- `.reviews/IP-06C/round_31_prompt.md` and `round_31_prompt_revision_02.md`–`revision_05.md` — Preserve each R31 prompt revision; revision 05 binds the final candidate/input manifests and final gate path.
+- `.reviews/IP-06C/round_31_review_input_manifest_revision_01.json`–`revision_03.json` and `.reviews/IP-06C/round_31_review_inputs/`, `round_31_review_inputs_revision_02/`, and `round_31_review_inputs_revision_03/` — Preserve the read-only preparation packages; the final 837-file bundle refreshes current coordinator documents and includes the full R30 history and preserved workflow draft.
+- `.reviews/IP-06C/round_31_cli_config.json` and `round_31_cli_config_revision_02.json`–`revision_05.json` — Preserve exact CLI-option evidence and the successive prompt/manifest hash bindings without changing the requested model, effort, or permission mode.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the R31 setup failure, consumed attempt, integrity results, and R32 managed-registration retry; retain C/D/E gate order and the no-IP-07A boundary.
+- `CHANGELOG.md` — Record R31's failed session registration, assessment, integrity artifacts, preparation revisions, and R32 handoff, including this entry.
+
+- `peach/runner.py` — Verify adapter-provided handback evidence again at `_pause()`, remove unavailable references reintroduced by checkpoint callers, and omit unavailable candidate digests while preserving attempt/session identity.
+- `tests/test_runner_stages.py` — Cover unavailable coder handback, candidate, and session evidence combined with post-turn plan drift; assert the source-linked preview, preflight, blocked resumable state, and coder lineage remain.
+- `.reviews/IP-06C/round_30_remediation_revision_01_focused_tests.log` and `round_30_remediation_revision_01_focused_exit_status.txt` — Preserve six focused R28/R29/R30 and handover-plan controls passing in 32.177 seconds.
+- `.reviews/IP-06C/round_30_revision_02_self_review_tests.log` and `round_30_revision_02_self_review_exit_status.txt` — Preserve the required six-suite result: 401 tests passed in 1540.204 seconds, exit 0.
+- `.reviews/IP-06C/round_30_remediation_revision_01_ruff.log`, `round_30_remediation_revision_01_format.log`, and revision-02 lint/format/compile/diff logs and exit statuses — Preserve the initial formatter finding and correction plus final passing static checks.
+- `.reviews/IP-06C/round_30_revision_02_self_review_20261212.md` — Record root-cause remediation, code/test self-review, historical R16/R28/R29 comparison, validation results, and R31 handoff.
+- `docs/PROMPT_METHOD_TEMPLATE` — Preserve the Owner-designated three-reviewer/MAX10 edit as a workflow draft; do not apply it over `.reviews/WORKFLOW.md` or the active attempt limits, and classify it explicitly in the integration candidate manifest.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record completed R30 assessment/remediation/self-review, 401-test validation, R31 as next at 30/40, the template-draft decision, and the C/D/E integration gate order.
+- `CHANGELOG.md` — Record the R30-F01 remediation, regression, self-review, validation, and template-draft decision, including this changelog entry.
+
+- `.reviews/IP-06C/round_30_review.md` — Preserve the fresh required-config R30 report: one explicit `VERDICT: FAIL` and R30-F01, with a reported 400-test six-suite pass and focused/static checks.
+- `.reviews/IP-06C/round_30_assessment.md` — Validate R30-F01 as an in-scope residual of the plan-drift evidence-boundary family, confirm FAIL is justified, and retain the R28-F02/R29-F01 historical distinctions before remediation.
+- `.reviews/IP-06C/round_30_f01_probe_independent.log` — Preserve independent reproductions where unavailable handback evidence, candidate digest, and session evidence cause generic plan-drift checkpoints with lost attempt lineage.
+- `.reviews/IP-06C/round_30_invocation.json` — Record exact Copilot model, reasoning effort, permission mode, fresh-session configuration, 28.45-minute duration, and successful CLI exit.
+- `.reviews/IP-06C/round_30_integrity_after.json` — Record unchanged candidate/input hashes and modes, repository identity, exact snapshot diff, final report protocol, and post-review integrity.
+- `.reviews/IP-06C/round_30_generated_cache_inventory.json` — Hash the ignored Ruff cache created in the isolated snapshot before removing only that generated cache.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the R30 result, assessment, verified defect, integrity, next R31 remediation, and C/D/E integration gates.
+- `CHANGELOG.md` — Record the R30 review, assessment, invocation, probe, integrity, and cache-cleanup artifacts, including this changelog entry.
+
+- `.reviews/IP-06C/round_30_prompt_revision_02.md` — Tailor the full-step R30 prompt with R29-F01 verification, the R29 outer-session counter-evidence, exact mandatory parameters, no nested-session confusion, and the longer wait instruction; preserve the initial unsent prompt revision.
+- `.reviews/IP-06C/round_30_review_input_manifest_revision_02.json` and `.reviews/IP-06C/snapshot_round_30_revision_01/.reviews/IP-06C/round_30_review_inputs/` — Supersede the first pre-invocation input revision with the final read-only 784-file bundle, refreshed project-state copies, CLI evidence, R29 history and final prompt.
+- `.reviews/IP-06C/round_30_cli_config_revision_02.json` — Bind the final R30 prompt hash and input-manifest revision to CLI 1.0.125 and the exact required configuration without creating a separate model probe session.
+- `.reviews/IP-06C/round_30_integrity_pre_invocation.json` and `round_30_integrity_pre_invocation_revision_01.json` — Preserve the final candidate/input/prompt hashes, manifest-specific read-only mode checks, exact source/snapshot identities, expected subprocess cwd, and pre-invocation attempt count.
+- `.reviews/IP-06C/round_30_snapshot_build_summary.json` — Record the R30 candidate, both preserved no-attempt preparation issues, final input/prompt hashes and passing pre-invocation gate.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the final R30 prompt/input package and preflight as the next launch gate; preserve R29 at 29/40 and keep IP-06D R11 held.
+- `CHANGELOG.md` — Record the final R30 prompt, input bundle, CLI and integrity preparation, including this changelog entry.
+- `.reviews/IP-06C/round_30_integrity_preflight_failure_01.json` — Preserve the R30 local mode-gate false failure: one manifest-expected 0555 read-only fixture executable was rejected by an all-0444 assumption; no Copilot session started and no review attempt was consumed.
+- `.reviews/IP-06C/snapshot_round_30_revision_01`, `round_30_candidate_manifest.json`, and `round_30_snapshot_build_summary.json` — Prepare a fresh isolated 85-file IP-06C R30 candidate at the authorized branch/HEAD, refresh the three source/test paths, carry the full R29 review history, and remove only copied ignored cache directories.
+- `.reviews/IP-06C/round_30_cli_version.txt`, `round_30_cli_help.txt`, and `round_30_cli_config.json` — Reverify Copilot CLI 1.0.125 and availability of the exact model/reasoning/permission, non-interactive, sandbox, and trust-folder options without starting a probe session.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the R30 candidate preparation, the no-attempt preflight failure and correction, and the still-pending prompt/input integrity gate.
+- `CHANGELOG.md` — Record the R30 preparation artifacts and preflight correction, including this changelog entry.
+- `peach/runner.py` — Resolve IP-06C R29-F01 by verifying adapter-output evidence before `_invoke()` plan-drift checkpoints and reusing the same filtering helper in `_handover()`.
+- `tests/test_runner_stages.py` — Add a combined unavailable handover-receipt evidence and plan-drift regression that checks source-linked checkpoint, attempt/preflight lineage, accepted evidence, durable packet/receipt envelopes, and no confirmation.
+- `.reviews/IP-06C/round_29_assessment.md`, `round_29_integrity_after.json`, and `round_29_f01_probe_revision_02.log` / `revision_03.log` — Assess R29-F01 as valid and the report's BLOCKED rationale as unjustified; preserve direct reproductions and post-review hash/inventory checks. The original Copilot report remains unchanged.
+- `.reviews/IP-06C/round_29_revision_12_focused_tests.log`, `round_29_revision_12_self_review_tests.log`, and `round_29_revision_12_self_review_exit_status.txt` — Preserve the four focused passes and the required six-suite result: 400 tests passed in 1572.622 seconds, exit 0.
+- `.reviews/IP-06C/round_29_revision_12_self_review_20261212.md` — Record implementation self-review, R29/R28 distinction, tests, static validation, and R30 handoff requirements.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record R29 assessment, remediation, 400-test/static validation, and fresh R30 as the next IP-06C review while keeping IP-06D R11 held.
+- `CHANGELOG.md` — Record the R29-F01 remediation, regression, review assessment, and validation artifacts, including this changelog entry.
+- `peach/runner.py` — Remediate IP-06C R28-F02 by routing post-`_invoke()` handover validation failures through a handover-bound checkpoint that retains the separate handover attempt, selected-session preflight, accepted evidence, candidate, failure metadata, and durable packet/receipt output; omit output digests that cannot be verified in the artifact store.
+- `tests/test_runner_stages.py` — Cover missing and malformed handover receipts, exact coder-versus-handover attempt IDs, the handover preflight binding, durable packet/receipt envelopes, and exclusion of an unavailable receipt evidence digest; retain R01 commit-drift regressions.
+- `.reviews/IP-06C/round_28_revision_09_self_review_tests.log` and `round_28_revision_09_self_review_exit_status.txt` — Preserve the first six-suite run after the initial F02 fix (399 tests, exit 0); superseded after subsequent output-evidence hardening.
+- `.reviews/IP-06C/round_28_revision_10_self_review_tests.log` and `round_28_revision_10_self_review_exit_status.txt` — Preserve the next six-suite run (399 tests, exit 0); superseded after final annotation/comment edits, with final candidate validation recorded in revision 11.
+- `.reviews/IP-06C/round_28_revision_11_self_review_tests.log` and `round_28_revision_11_self_review_exit_status.txt` — Preserve final candidate six-suite validation: 399 tests passed in 1790.272 seconds, exit 0.
+- `.reviews/IP-06C/round_28_revision_11_self_review_20261212.md` — Record self-review of the F02 checkpoint boundary, safe artifact retention, focused and full validation, historical distinctions, and R28-F01 carry-forward to IP-06D.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record completed R28-F02 remediation and self-review, final test/static evidence, and IP-06C R29 as the next gate while keeping IP-06D R11 held.
+- `CHANGELOG.md` — Record the R28-F02 remediation, tests, self-review, validation artifacts, and progress updates.
+- `.reviews/IP-06C/snapshot_round_29_revision_01` and `.reviews/IP-06C/round_29_candidate_manifest.json` — Prepare the isolated 85-file IP-06C R29 candidate at the authorized HEAD, with exactly the shared runner and recovery/stage test changes.
+- `.reviews/IP-06C/round_29_review_input_manifest_revision_01.json` and `.reviews/IP-06C/snapshot_round_29_revision_01/.reviews/IP-06C-D-E_integration/round_01_review_inputs/` — Bind 745 read-only review inputs, including the original R28 report/assessment/probe/integrity records, final remediation self-review and tests, plus refreshed R29 status copies.
+- `.reviews/IP-06C/round_29_prompt.md` — Tailor the R29 full-step IP-06C review with R28 finding classifications, authoritative plan/requirements/design paths, exact `mai-code-2-flash`/`max`/`allow-all` settings, sandbox/trust-folder flags, and a 60-minute wait instruction.
+- `.reviews/IP-06C/round_29_cli_help.txt`, `round_29_cli_version.txt`, and `round_29_cli_config.json` — Preserve installed Copilot CLI 1.0.125 option checks and exact required configuration evidence.
+- `.reviews/IP-06C/round_29_integrity_preflight_failure_01.json` — Preserve a local preflight false failure that required all tracked files to be mode 0444 and rejected a manifest-recorded 0555 read-only executable; no Copilot invocation or review attempt occurred.
+- `.reviews/IP-06C/round_29_integrity_pre_invocation_revision_02.json` and `round_29_integrity_pre_invocation.json` — Record the passing final pre-invocation gate for 85 candidate hashes, 745 read-only inputs, repository identity, prompt/configuration, isolated subprocess working directory, and clean snapshot inventory.
+- `.reviews/IP-06C/round_29_snapshot_build_summary.json` — Record R29 snapshot identity, candidate/input/prompt hashes, CLI configuration, and successful integrity gate.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record R29 candidate/input/prompt hashes, final preflight success, CLI 1.0.125 availability, and the pending C review while holding D R11.
+- `CHANGELOG.md` — Record the R29 candidate, prompt, inputs, CLI checks, preflight evidence, and progress updates.
+- `peach/runner.py` — Remediate integration R01-F01 by holding the confirmed-plan source and candidate transaction locks through handover evidence publication and the final `handover_confirmed` commit, with a blocked evidence-preserving checkpoint on candidate drift. Remediate R01-F02 by allowing an explicitly qualified pre-dispatch switch and ready-candidate switch/Owner replacement through a fresh coder repair handover while preserving the exact candidate, prior session, request bindings, and recovery rationale.
+- `tests/test_runner_stages.py` — Add a deterministic candidate mutation at the final handover transition and assert the stale candidate cannot commit `handover_confirmed`, while accepted and handover evidence remain in the blocked checkpoint.
+- `tests/test_runner_recovery.py` — Cover qualified pre-dispatch switching, reject replacement when no session exists, and verify ready-stage switch/Owner replacement deliver the retained candidate and authorization context to a fresh coder; retain guards for changed-scope retry and ready retry.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record R01-F01/F02 remediation and focused regression results while the six-suite integrated self-review validation proceeds; retain IP-06C R28 and IP-06D R11 as required revalidation gates.
+- `CHANGELOG.md` — Record the R01 remediation checkpoint and its regression coverage, including this changelog entry.
+- `peach/runner.py` and `tests/test_runner_recovery.py` — Complete self-review follow-up by carrying the authorized recovery rationale and retained checkpoint context into a no-handback ready-stage coder's implementation prompt, with a focused regression proving the destination receives it.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Mark the first 398-test run as evidence for the pre-follow-up revision and record that a fresh full validation is required after the handover-context correction.
+- `CHANGELOG.md` — Record the self-review follow-up and renewed validation gate, including this changelog entry.
+- `.reviews/IP-06C-D-E_integration/round_01_revision_08_self_review_tests.log` and `round_01_revision_08_self_review_exit_status.txt` — Preserve the final post-follow-up six-suite self-review run: 398 tests passed in 1487.076 seconds, exit 0.
+- `.reviews/IP-06C-D-E_integration/round_01_revision_08_self_review_20261212.md` — Complete self-review of R01-F01/F02 remediation, including candidate commit locking, recovery decision matrix, historical retry protections, corrected coder-prompt handover, verification evidence, and pending individual revalidation gates.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record final remediation self-review, 398-test validation and static checks; set IP-06C R28 and IP-06D R11 as the next required independent gates before integration R02.
+- `CHANGELOG.md` — Record the final remediation validation and self-review artifacts, including this changelog entry.
+- `.reviews/IP-06C/snapshot_round_28_revision_01` and `.reviews/IP-06C/round_28_candidate_manifest.json` — Prepare the IP-06C R28 full-step revalidation snapshot at the authorized HEAD, with 85 tracked files and the three shared runner/recovery/stage candidate changes.
+- `.reviews/IP-06D/snapshot_round_11_revision_01` and `.reviews/IP-06D/round_11_candidate_manifest.json` — Prepare the IP-06D R11 full-step revalidation snapshot at the same authorized HEAD and candidate diff.
+- `.reviews/IP-06C/round_28_review_input_manifest_revision_01.json` and subsequent preserved pre-invocation revisions, plus `.reviews/IP-06C-D-E_integration/round_01_review_inputs/` — Preserve the initial and refreshed manifests for the 718-file read-only C revalidation bundle, including integration R01 evidence, final remediation self-review, and synchronized current status copies.
+- `.reviews/IP-06D/round_11_review_input_manifest_revision_01.json` and subsequent preserved pre-invocation revisions, plus `.reviews/IP-06C-D-E_integration/round_01_review_inputs/` — Preserve the initial and refreshed manifests for the 680-file read-only D revalidation bundle, including integration R01 evidence, final remediation self-review, and synchronized current status copies.
+- `.reviews/IP-06C/round_28_prompt.md` and `.reviews/IP-06D/round_11_prompt.md` — Tailor separate full-step prompts for R28 and R11, retaining the exact required Copilot model, max reasoning, allow-all permission, sandbox/trust-folder settings, and 60-minute wait window.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record R28/R11 candidate identities, manifest hashes, bundle counts, prompts, exact review configuration, sequence, and the R28 pre-invocation gate as the next action.
+- `CHANGELOG.md` — Record the R28/R11 revalidation preparation and progress-document updates, including this changelog entry.
+- `.reviews/IP-06C/round_28_cli_help.txt`, `round_28_cli_config.json`, and `round_28_integrity_pre_invocation.json` — Preserve Copilot CLI 1.0.124 option/configuration verification and the final R28 gate for 85 candidate files, 718 read-only inputs, prompt hash, isolated working directory, and exact review settings.
+- `.reviews/IP-06C/round_28_invocation.json`, `round_28_review.md`, `round_28_stderr.log`, and `round_28_exit_status.txt` — Preserve the fresh R28 Copilot session, full-step report with final `VERDICT: FAIL`, organization MCP notice, and exit status 0 after 26 minutes 27 seconds.
+- `.reviews/IP-06C/round_28_integrity_after.json` — Confirm unchanged candidate/input hashes and tracked status after review; record the single final verdict and generated ignored cache directories.
+- `.reviews/IP-06C/round_28_f01_f02_probe.log` — Reproduce the missing-receipt checkpoint's incorrect coder attempt binding and missing handover preflight reference, plus the unsupported `step_accepted` resume.
+- `.reviews/IP-06C/round_28_assessment.md` — Assess R28-F02 as a valid IP-06C handover evidence defect; carry R28-F01's post-acceptance recovery route to IP-06D and preserve the R15-F03/R01-F02 distinctions.
+- `.reviews/IP-06C/round_28_cache_cleanup.json` — Record removal of 54 generated, Git-ignored cache files from the isolated snapshot without changing tracked candidate status.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record consumed R28 at 28/40, justified FAIL, finding classifications, integrity results, cache cleanup, and the R29/D R11 gating order.
+- `CHANGELOG.md` — Record R28 review evidence, assessment, probe, cleanup, and status updates, including this changelog entry.
+
+- `.reviews/IP-06C-D-E_integration/round_01_candidate_manifest_revision_06.json` — Bind the refreshed 85-file integration candidate to branch `implementation` at HEAD `b141827272f324f51b0286f2ccc8f7dd9a381425`, with the three expected runner/stage/recovery-test changes and the tracked legacy `docs/PROMPT_METHOD_TEMPLATE` classification.
+- `.reviews/IP-06C-D-E_integration/round_01_revision_06_self_review_tests.log`, `round_01_revision_06_self_review_exit_status.txt`, `round_01_revision_06_self_review_static_revision_02.log`, and `round_01_revision_06_self_review_static_revision_02_exit_status.txt` — Preserve the six-suite integration run (394 tests passed in 1435.130 seconds) and the corrected passing lint, formatting, explicit-file compilation, and diff checks; retain the initial static-wrapper failure separately.
+- `.reviews/IP-06C-D-E_integration/round_01_revision_06_self_review_cleanup.json` and `round_01_self_review_20261212_addendum.md` — Record generated-cache cleanup, unchanged candidate status, cross-step review of IP-06D R09 changes, and current verification limits.
+- `.reviews/IP-06C-D-E_integration/round_01_revision_06_snapshot_build_summary.json`, `round_01_review_input_manifest_revision_05.json`, and `round_01_prompt.md` — Prepare the 85-file revision-06 candidate and 693-file candidate-contained history bundle, preserve the full IP-06D R10 result/preflight history and current status documents, and tailor integration R01 instructions with the required Copilot configuration and longer wait window.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record IP-06D R10 PASS, the refreshed revision-06 candidate and 394-test integrated validation, and the first independent integration review as the next action at 0/20.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the prepared R01 prompt and read-only review-input bundle, IP-06C R27's candidate-relative report path, exact required Copilot settings, and pending final integrity gate.
+- `CHANGELOG.md` — Record the IP-06D R10 integration checkpoint and revision-06 self-review artifacts, including this changelog entry.
+- `CHANGELOG.md` — Record the R01 prompt and 693-file review-input bundle preparation, including this changelog entry.
+- `.reviews/IP-06C-D-E_integration/round_01_integrity_preflight_failure_01.json` and `round_01_integrity_preflight_assessment_01.md` — Preserve the failed local pre-invocation gate and assessment: candidate/input hashes and other checks passed, but prompt-copy permissions and the CLI-version parser check needed correction; Copilot did not start and integration attempts remain 0/20.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the preflight-only failure, its cause, unchanged 0/20 attempt count, and the corrected-gate preparation.
+- `CHANGELOG.md` — Record the pre-invocation gate failure and unchanged integration attempt count, including this changelog entry.
+- `.reviews/IP-06C-D-E_integration/round_01_review_input_manifest_revision_06.json` and `round_01_revision_06_snapshot_build_summary.json` — Supersede review-input revision 05 after adding the preserved preflight failure and assessment and refreshing current project-state copies; bind the corrected 695-file candidate-contained package.
+- `.reviews/IP-06C-D-E_integration/round_01_review_inputs/history/integration/preflight_01/round_01_integrity_preflight_failure_01.json` and `round_01_integrity_preflight_assessment_01.md` — Add the coordinator preflight-only failure and its assessment to the read-only reviewer history without consuming an integration attempt.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record review-input revision 06, the 695-file bundle, preserved preflight-only failure, and pending corrected final gate.
+- `CHANGELOG.md` — Record review-input revision 06 and the preflight evidence bundle, including this changelog entry.
+- `.reviews/IP-06C-D-E_integration/round_01_integrity_pre_invocation_revision_01.json` — Preserve the corrected passing gate for 85 candidate paths and 695 read-only review inputs, required R27 history, repository identity, exact Copilot CLI options/configuration, and prompt-copy hash. A subsequent execution-state handover edit requires refreshed input manifest revision 07 and a final gate rerun; Copilot remains uninvoked at 0/20.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the passing initial gate, explain why progress-document synchronization supersedes it for launch, and keep R01 at 0/20 until the final refreshed gate passes.
+- `CHANGELOG.md` — Record the initial passing R01 gate and required pre-invocation refresh, including this changelog entry.
+- `.reviews/IP-06C-D-E_integration/round_01_integrity_pre_invocation.json` — Record the final passing R01 pre-invocation gate against candidate manifest revision 06 and review-input manifest revision 07: 85 candidate paths, 695 read-only input hashes, exact three-path diff, candidate-relative history, unchanged repository identity, no caches/alternates, and the mandated CLI configuration.
+- `.reviews/IP-06C-D-E_integration/round_01_invocation.json` — Record fresh Copilot R01 launch, process ID, actual snapshot working directory and Git top-level, exact model/reasoning/permission/sandbox/trusted-folder flags, prompt and manifest hashes, and pending process completion.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the final gate and consume integration attempt 1/20 when the independent Copilot process starts; keep the verdict pending until completion and assessment.
+- `CHANGELOG.md` — Record the final R01 preflight and Copilot launch, including this changelog entry.
+- `.reviews/IP-06C-D-E_integration/round_01_review.md`, `round_01_stderr.log`, and `round_01_exit_status.txt` — Preserve the unmodified Copilot integration R01 report, organization-policy diagnostic, and exit status 0; the report ends with one `VERDICT: FAIL`.
+- `.reviews/IP-06C-D-E_integration/round_01_integrity_after_pre_cleanup.json`, `round_01_integrity_after.json`, and `round_01_post_review_cleanup.json` — Record matching 85 candidate and 695 review-input hashes, unchanged snapshot identity/status, and removal of only eight review-generated ignored `.ruff_cache` files.
+- `.reviews/IP-06C-D-E_integration/round_01_f01_probe.log` and `round_01_f01_probe_revision_02.log` — Preserve the coordinator's initial syntax-error probe and corrected independent reproduction of candidate mutation immediately before the `handover_confirmed` commit; the corrected probe shows the stale-candidate handover event commits.
+- `.reviews/IP-06C-D-E_integration/round_01_f02_probe.log` — Independently reproduce rejection of switch and replacement for a no-handback pre-dispatch checkpoint and rejection of switch/replacement for a retained-handback ready checkpoint.
+- `.reviews/IP-06C-D-E_integration/round_01_assessment.md` — Validate R01's FAIL and both findings before remediation; preserve the R05-F02 INVALID and R09-F02 RESOLVED distinctions, finding scope refinement, independent verification limits, and affected-step revalidation requirement.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the justified integration R01 FAIL at 1/20, validated F01/F02 findings, post-review integrity, and remediation followed by IP-06C R28/IP-06D R11 revalidation as the next gate.
+- `CHANGELOG.md` — Record the R01 review, assessments, reproductions, integrity and cleanup, including this changelog entry.
+
+- `peach/runner.py` — Preserve held-checkpoint and active `run_resumed` evidence across recovery-continuation stage evidence resets, retain incoming evidence through handover plan-drift checkpoints, and reject malformed top-level checkpoint attempt IDs without merging stage attempt namespaces.
+- `tests/test_runner_recovery.py` — Add recovery-lineage regressions for late drift at evaluation, review, acceptance, and handover commits, switched/replacement continuation, and malformed canonical checkpoint attempt IDs; make the synthetic ready checkpoint retain every original check-event reference.
+- `.reviews/IP-06D/round_08_self_review_tests.log` and `round_08_self_review_exit_status.txt` — Preserve the required five-suite IP-06D adjacent run (324 tests passed in 702.173 seconds; exit 0).
+- `.reviews/EXECUTION_STATE.md` — Record completed R07 remediation, self-review, focused/static checks, 324-test adjacent validation, and R08 as the next gate.
+- `docs/PROJECT_CONTEXT.md` — Update the recovery remediation checkpoint with the passing adjacent run and preserve the exact Copilot configuration and longer-wait instruction for R08.
+- `CHANGELOG.md` — Record the R07 remediation and progress-tracker updates, including this changelog entry.
+- `.reviews/IP-06D/snapshot_round_08_revision_01`, `round_08_candidate_manifest.json`, `round_08_review_input_manifest.json`, `round_08_snapshot_build_summary.json`, and `round_08_prompt.md` — Prepare the 85-file IP-06D R08 candidate with the three intended code/test changes, complete R01–R07 history, R27 predecessor evidence, read-only review inputs, and a full-step prompt requiring longer review/check waits; verify no Git object alternates or cache files.
+- `.reviews/IP-06D/round_08_integrity_pre_invocation.json` — Record the passing final pre-invocation gate with matching 85 candidate and 620 input hashes, three expected candidate changes, read-only permissions, no caches/alternates, and required Copilot CLI 1.0.124 options.
+- `.reviews/IP-06D/round_08_review.md`, `round_08_stderr.log`, `round_08_exit_status.txt`, `round_08_assessment.md`, and `round_08_integrity_after.json` — Preserve R08's consumed setup-only failure, empty report, read-only session-registration error, no-verdict assessment, and unchanged candidate/input integrity.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record R08 consumed at 8/40, its setup-only result and integrity evidence, and R09 as next with managed elevated session registration, exact Copilot parameters, and a 60-minute wait window.
+- `.reviews/IP-06D/snapshot_round_09_revision_01`, `round_09_candidate_manifest.json`, `round_09_review_input_manifest.json`, `round_09_prompt.md`, `round_09_integrity_pre_invocation.json`, and `round_09_snapshot_build_summary.json` — Prepare a fresh 85-file isolated candidate, 633 hash-listed read-only inputs including all 12 R08 artifacts, full-step R09 prompt, and passing final pre-invocation integrity gate.
+- `.reviews/IP-06D/round_09_prompt_revision_01.md`, `round_09_review_input_manifest_revision_01.json`, and `round_09_integrity_pre_invocation_revision_01.json` — Preserve the initial preflight artifacts before the final launch-status refresh; they were superseded before Copilot was invoked.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record R09 invocation readiness, exact Copilot configuration, managed session-registration route, 60-minute wait policy, and attempt 09/40 starting after 8/40 consumed.
+- `.reviews/IP-06D/round_09_review.md`, `round_09_stderr.log`, and `round_09_exit_status.txt` — Preserve the complete R09 independent report, CLI diagnostic, and exit status 0; the report ends with `VERDICT: FAIL`.
+- `.reviews/IP-06D/round_09_f01_probe.log` and `round_09_f02_probe.log` — Preserve local reproductions of whitespace-only attempt identifiers and changed-profile pre-dispatch retry.
+- `.reviews/IP-06D/round_09_integrity_after_revision_01.json` and `round_09_integrity_after.json` — Preserve the initial trailing-newline protocol diagnostic and the corrected passing post-invocation integrity check.
+- `.reviews/IP-06D/round_09_assessment.md` — Validate both R09 findings, classify them as in-scope defects, compare R05/R07 history, and record the justified FAIL before remediation.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record R09 consumed at 9/40, its justified FAIL, reproduced findings, unchanged candidate/input integrity, and the required remediation gate.
+- `CHANGELOG.md` — Record the R09 report, integrity, finding probes, assessment, and progress-tracker updates, including this changelog entry.
+- `CHANGELOG.md` — Record the R09 snapshot and progress-document updates, including this changelog entry.
+- `peach/runner.py` — Reject whitespace-only optional recovery checkpoint attempt identifiers and bind no-session pre-dispatch retries to the originally selected coder scope.
+- `tests/test_runner_recovery.py` — Cover malformed attempt IDs in both checkpoint fields and reject changed-scope retries for scoped and scope-less pre-dispatch checkpoints before state mutation or actor dispatch.
+- `.reviews/IP-06D/round_09_self_review.md` — Record the R09 remediation self-review, fail-closed legacy scope constraint, focused checks, and next independent-review gate.
+- `.reviews/IP-06D/round_09_self_review_tests.log` and `round_09_self_review_exit_status.txt` — Preserve the required five-suite adjacent validation (325 tests passed in 713.731 seconds; exit 0).
+- `.reviews/EXECUTION_STATE.md` — Record completed R09 remediation, self-review, validation, attempt count 9/40, and R10 as the next gate.
+- `docs/PROJECT_CONTEXT.md` — Update the R09 checkpoint with remediation and validation results, while retaining the exact required Copilot configuration and wait-to-completion instruction for R10.
+- `CHANGELOG.md` — Record the R09 remediation, self-review, validation artifacts, and progress-document updates, including this changelog entry.
+- `.reviews/IP-06D/snapshot_round_10_revision_01` and `round_10_candidate_manifest.json` — Prepare a fresh 85-file IP-06D R10 candidate at the existing implementation HEAD, with the three expected runner/recovery-test changes, read-only tracked files, and no Git object alternates; candidate manifest SHA-256 `dac4698efd4f4280d11d546a5927416d71d6612513163901633af48c1a74bfd2`.
+- `.reviews/EXECUTION_STATE.md` — Record IP-06D R10 candidate identity, R09 remediation/self-review completion, unchanged 9/40 consumed count, and R10 as attempt 10/40 pending the final input manifest and pre-invocation integrity gate.
+- `docs/PROJECT_CONTEXT.md` — Record the R10 candidate path, 85-file manifest, three expected code/test changes, candidate hash, and remaining pre-invocation checks.
+- `CHANGELOG.md` — Record R10 candidate preparation and progress-document updates, including this changelog entry.
+- `.reviews/IP-06D/round_10_review_input_manifest.json` and the isolated review-input bundle — Extend the hash-listed IP-06D R01–R09 history to include the complete R09 review, assessment, finding probes, integrity revisions, self-review, test output, and current post-remediation project status; 656 read-only inputs.
+- `.reviews/IP-06D/round_10_prompt.md` — Prepare a fresh full-step R10 review prompt with the exact 40-attempt count, both R07 and R09 validated findings, historical R05-F02 distinction, remediation evidence, regression checks, sandbox constraints, and required Copilot configuration.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the complete 656-file R10 review bundle, tailored prompt, and pending final pre-invocation integrity gate.
+- `CHANGELOG.md` — Record the R10 review bundle and tailored prompt preparation, including this changelog entry.
+- `.reviews/IP-06D/round_10_snapshot_build_summary.json` — Record the fresh IP-06D R10 snapshot identity, expected three-path candidate diff, 85-file candidate and 656-file read-only input counts, and prompt/manifest hashes.
+- `.reviews/IP-06D/round_10_cli_help.txt` and `round_10_cli_config.json` — Preserve installed Copilot CLI 1.0.124 output and verification that the exact model, reasoning, permission, non-interactive, sandbox, and trust-folder options are available.
+- `.reviews/IP-06D/round_10_integrity_pre_invocation.json` — Record the final R10 candidate/input hashes, repository and subprocess working-directory identity, snapshot/input permissions, cache/alternate exclusion, prompt hash, CLI configuration, and unchanged attempt 10/40 readiness immediately before invocation.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the final R10 invocation gate path and require a passing result before Copilot starts.
+- `CHANGELOG.md` — Record R10 snapshot, Copilot configuration, and pre-invocation integrity artifacts, including this changelog entry.
+- `.reviews/IP-06D/round_10_prompt_revision_01.md`, `round_10_review_input_manifest_revision_02.json`, and `round_10_review_input_manifest_revision_01_supersession_note.json` — Preserve the superseded pre-invocation prompt and input-manifest hash/count. Revision 01 was superseded before invocation while final status copies were synchronized; the note states that its full manifest body was not retained and that no Copilot invocation used it.
+- `CHANGELOG.md` — Record the preserved R10 preflight revisions and their supersession status, including this changelog entry.
+- `.reviews/IP-06D/round_10_prompt_revision_02.md` through `round_10_prompt_revision_06.md`, `round_10_review_input_manifest_revision_02.json` through `round_10_review_input_manifest_revision_05.json`, and the final `round_10_prompt.md`/`round_10_review_input_manifest.json` — Preserve the synchronized pre-invocation prompt/input-manifest revisions and identify the current pair for the final R10 integrity gate.
+- `CHANGELOG.md` — Record the final R10 prompt and input-manifest revision pair, including this changelog entry.
+- `.reviews/IP-06D/round_10_review.md`, `round_10_stderr.log`, and `round_10_exit_status.txt` — Preserve Copilot R10's complete full-step report, organization-policy diagnostic, and exit status 0; the report ends in one `VERDICT: PASS`.
+- `.reviews/IP-06D/round_10_integrity_pre_invocation.json` and `round_10_integrity_after.json` — Record the passing final preflight and post-review identity/hash checks for 85 candidate files and 656 review inputs, unchanged repository state, exact Copilot configuration, and sole final verdict.
+- `.reviews/IP-06D/round_10_assessment.md` — Validate the R10 PASS, assess R07/R09 findings and historical dispositions, record the limited sandbox-denied host-absolute R27 report attempt, and accept the IP-06D gate.
+- `.reviews/IP-06D/round_10_post_review_cleanup.json` — Record removal of the review-generated ignored `.ruff_cache` and confirm candidate/input hashes and tracked snapshot status remain unchanged.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record the justified IP-06D R10 PASS at 10/40, independent validation results, post-review integrity, and the combined integration review as the next authorized activity at 0/20.
+- `CHANGELOG.md` — Record R10's review, integrity, assessment, cleanup, and progress updates, including this changelog entry.
+- `CHANGELOG.md` — Record IP-06D R08 snapshot preparation and this changelog entry.
+- `.reviews/IP-06D/round_07_review.md`, `round_07_stderr.log`, `round_07_exit_status.txt`, and `round_07_assessment.md` — Preserve IP-06D R07's FAIL report and assessment. Copilot used `mai-code-2-flash`, `max`, `--allow-all`, `--sandbox`, and `--trust-folder`; assessment validates two recovery defects before remediation.
+- `.reviews/IP-06D/round_07_f01_probe.log` and `round_07_f02_probe.log` — Preserve independent reproductions of lost recovery evidence lineage on late drift and acceptance of a non-string checkpoint attempt ID.
+- `.reviews/EXECUTION_STATE.md` — Record R07 FAIL at attempt 7/40, validated findings, integrity and verification evidence, and the R08 remediation/review gate.
+- `docs/PROJECT_CONTEXT.md` — Update the active IP-06C/D/E checkpoint with R07 findings and the R08 next action; record the required Copilot parameters and longer wait.
+- `CHANGELOG.md` — Record the R07 result and progress-tracker updates, including this changelog entry.
+
 ## 2026-12-11
+
+- `.reviews/IP-06D/round_07_prompt.md`, `round_07_candidate_manifest.json`, `round_07_review_input_manifest.json`, and `round_07_snapshot_build_summary.json` — Prepare the IP-06D R07 full-step revalidation on the shared two-file candidate, with complete prior IP-06D history, R27 pass evidence, current progress copies, and 605 hash-listed read-only inputs.
+- `.reviews/EXECUTION_STATE.md` — Record the IP-06D R07 pre-invocation candidate, input, prompt hashes, exact Copilot settings, and unchanged 7/40 next-attempt count.
+- `CHANGELOG.md` — Record IP-06D R07 preparation and this changelog entry.
+- `.reviews/IP-06C/round_27_prompt.md`, `round_27_review.md`, `round_27_stderr.log`, `round_27_exit_status.txt`, and `round_27_assessment.md` — Preserve the fresh IP-06C R27 full-step revalidation; Copilot used `mai-code-2-flash`, `max`, `--allow-all`, and `--sandbox`, returned PASS with no genuine in-scope findings, and closed R26-F01.
+- `.reviews/IP-06C/round_27_integrity_pre_invocation.json` and `round_27_integrity_after.json` — Record matching hashes for all 85 candidate files and 597 review inputs, candidate branch/HEAD/status, actual working directory and Git top-level, CLI configuration, and post-review cache cleanup.
+- `.reviews/EXECUTION_STATE.md` — Record IP-06C R27 PASS at 27/40, the assessment and verification limits, and IP-06D R07 as the next held-step revalidation gate.
+- `docs/PROJECT_CONTEXT.md` — Update the active integration checkpoint with IP-06C R27 PASS, preserve the pending IP-06D R07 gate, and mark older integration holds as superseded by current authorization.
+- `CHANGELOG.md` — Record the IP-06C R27 review and progress-tracker updates, including this changelog entry.
+- `.reviews/IP-06C-D-E_integration/round_01_self_review_20261211.md` — Record SR-03, its reproduction, historical comparison, bounded retry remediation, and full self-review result.
+- `.reviews/IP-06C-D-E_integration/round_01_revision_05_self_review_tests.log` and `round_01_revision_05_self_review_exit_status.txt` — Preserve the complete six-suite run (390 tests passed in 1404.202 seconds; exit 0).
+- `.reviews/EXECUTION_STATE.md` — Record completed SR-03 self-review and validation, with IP-06C R27 next and IP-06D R07 gated on IP-06C PASS.
+- `docs/PROJECT_CONTEXT.md` — Update current status with the 390-test revision-05 validation and R27 preparation.
+- `CHANGELOG.md` — Record the SR-03 self-review and complete regression run, including this changelog entry.
+- `peach/runner.py` — Retry a guarded decision commit once only for a directly wrapped plan-source race, preserving source-linked handling for substantive drift and ordinary handling for unrelated stale decisions.
+- `tests/test_runner_stages.py` — Add regressions for presentation-only evaluation, review, and acceptance commit races, unrelated stale decisions, and repeated source instability.
+- `.reviews/EXECUTION_STATE.md` — Record the R26-F01 remediation, focused/static checks, and pending six-suite validation.
+- `docs/PROJECT_CONTEXT.md` — Update the remediation and validation checkpoint before the adjacent regression run.
+- `CHANGELOG.md` — Record the R26-F01 remediation and focused validation, including this changelog entry.
+- `.reviews/IP-06C/round_26_review.md`, `round_26_stderr.log`, `round_26_exit_status.txt`, and `round_26_integrity_pre_invocation.json` — Preserve the full IP-06C R26 Copilot attempt using the Owner-approved candidate-contained inputs and required model, reasoning, permission, and sandbox settings.
+- `.reviews/IP-06C/round_26_integrity_after.json` and `round_26_f01_probe.log` — Record unchanged candidate/review-input integrity, cache cleanup, and the independently reproduced presentation-only commit drift.
+- `.reviews/IP-06C/round_26_assessment.md` — Assess the FAIL verdict and classify R26-F01 as a valid latent commit-time presentation-drift defect requiring remediation.
+- `.reviews/EXECUTION_STATE.md` — Record R26 consumed at 26/40, the validated finding, and the R27 remediation gate.
+- `docs/PROJECT_CONTEXT.md` — Update the active review checkpoint after the R26 FAIL result.
+- `CHANGELOG.md` — Record the R26 result and assessment artifacts, including this changelog entry.
+- `.reviews/IP-06C/round_26_prompt.md` and `.reviews/IP-06C/round_26_integrity_pre_invocation.json` — Prepare IP-06C attempt 26/40 with the Owner-approved candidate-contained review inputs, sandbox enabled, exact required Copilot configuration, and verified candidate/input manifests.
+- `.reviews/EXECUTION_STATE.md` — Record the Owner-approved sandbox path and the start of IP-06C R26 at 26/40, preserving the longer wait requested for the six-suite review run.
+- `docs/PROJECT_CONTEXT.md` — Update the current review checkpoint with the approved input path, required Copilot settings, and R26 pre-invocation integrity gate.
+- `CHANGELOG.md` — Record the R26 launch checkpoint, including this changelog entry.
+- `peach/runner.py` — Preserve source-linked plan-drift handling when evaluation publication detects stale plan state after checks, retaining the existing check evidence in the checkpoint.
+- `tests/test_runner_stages.py` — Add deterministic coverage for plan drift between successful checks and evaluation recording.
+- `.reviews/EXECUTION_STATE.md` — Record integration self-review finding SR-01, remediation, pending six-suite validation, and IP-06C/IP-06D revalidation gates without consuming independent review attempts.
+- `docs/PROJECT_CONTEXT.md` — Update the authorized integration checkpoint with SR-01 remediation and the affected-step revalidation status.
+- `CHANGELOG.md` — Record the SR-01 fix and its tracking updates, including this changelog entry.
+- `.reviews/EXECUTION_STATE.md` — Record the baseline six-suite result, revised snapshot manifest and hash, focused/static checks, and the pending revised-candidate regression run.
+- `docs/PROJECT_CONTEXT.md` — Distinguish the passing pre-fix baseline run from the pending revised-candidate suite.
+- `CHANGELOG.md` — Record the baseline-to-revision-02 validation checkpoint, including this changelog entry.
+- `.reviews/IP-06C-D-E_integration/round_01_self_review_20261211.md` — Complete the combined cross-step source and finding-history self-review, record the SR-01 remediation and 383-test result, and identify IP-06C/IP-06D revalidation gates.
+- `.reviews/IP-06C-D-E_integration/round_01_candidate_manifest_revision_02.json` and `round_01_revision_02_snapshot_build_summary.json` — Bind the 85-file revised candidate snapshot and unchanged 557 authorization-time inputs to exact hashes.
+- `.reviews/IP-06C-D-E_integration/round_01_revision_02_self_review_tests.log` — Preserve the full revised-candidate six-suite output (383 tests passed).
+- `.reviews/EXECUTION_STATE.md` — Record the completed revised-candidate gate and IP-06C R24/IP-06D R07 revalidation checkpoint without consuming attempts.
+- `docs/PROJECT_CONTEXT.md` — Update the self-review and test results, affected-step revalidation status, and current integration attempt count.
+- `CHANGELOG.md` — Record the complete self-review and revised-candidate validation artifacts, including this changelog entry.
+- `.reviews/IP-06C/round_24_prompt.md` and `round_24_integrity_pre_invocation.json` — Prepare the full-step R24 revalidation prompt and exact candidate/input integrity record.
+- `.reviews/EXECUTION_STATE.md` — Record IP-06C revalidation attempt 24/40 starting, with IP-06D R07 and integration R01 still pending.
+- `docs/PROJECT_CONTEXT.md` — Mark IP-06C R24 as the active revalidation review.
+- `CHANGELOG.md` — Record the IP-06C R24 review start, including this changelog entry.
+- `.reviews/IP-06C/round_24_review.md`, `round_24_stderr.log`, `round_24_exit_status.txt`, `round_24_integrity_pre_invocation.json`, `round_24_integrity_after.json`, and `round_24_assessment.md` — Preserve the consumed CLI setup failure, zero-byte report, unchanged candidate/input integrity, and no-verdict assessment.
+- `.reviews/EXECUTION_STATE.md` — Record R24 as consumed without a verdict and set IP-06C R25 next; retain IP-06D R07 and integration R01 gates.
+- `docs/PROJECT_CONTEXT.md` — Update the revalidation status after the R24 session-construction failure.
+- `CHANGELOG.md` — Record the consumed R24 setup failure and next review round, including this changelog entry.
+- `.reviews/IP-06C-D-E_integration/snapshot_round_01_revision_03`, `round_01_candidate_manifest_revision_03.json`, `round_01_review_input_manifest_revision_02.json`, and `round_01_revision_03_snapshot_build_summary.json` — Prepare the read-only 85-file candidate and 566-file review-input package, preserving the seven R24 setup-failure records and frozen current-state copies; verify exact manifest hashes and no shared Git object alternates.
+- `.reviews/IP-06C/round_25_prompt.md` — Prepare the full IP-06C revalidation prompt for attempt 25/40, explain R24's pre-session setup failure, bind the revision-03 candidate and review-input manifests, and require fresh independent full-step review.
+- `.reviews/EXECUTION_STATE.md` — Mark IP-06C R25 as the active revalidation preparation after consumed R24, preserving the IP-06D R07, IP-06E R22, and integration R01 gates.
+- `docs/PROJECT_CONTEXT.md` — Update the current revalidation checkpoint and revision-03 isolated snapshot details.
+- `CHANGELOG.md` — Record the revision-03 review package and R25 preparation, including this changelog entry.
+- `.reviews/IP-06C/round_25_integrity_pre_invocation.json` — Record the final R25 gate: 85 candidate files and 566 review inputs match their manifests, candidate content matches revision 02, the snapshot is isolated/read-only for candidate files, required Copilot CLI 1.0.124 flags are available, and prompt/output paths are bound.
+- `.reviews/EXECUTION_STATE.md` — Record that the IP-06C R25 (25/40) invocation is starting after the successful final integrity gate.
+- `docs/PROJECT_CONTEXT.md` — Mark R25 as starting and summarize the passed pre-invocation checks.
+- `CHANGELOG.md` — Record the IP-06C R25 launch checkpoint and its pre-invocation integrity artifact, including this changelog entry.
+- `.reviews/IP-06C/round_25_review.md`, `round_25_stderr.log`, and `round_25_exit_status.txt` — Preserve Copilot's incomplete R25 transcript, sandbox path denial, focused-check progress, stalled adjacent-suite command, cancellation, and exit status 130 without altering the captured report.
+- `.reviews/IP-06C/round_25_assessment.md` — Classify R25 as an incomplete consumed attempt with no verdict; record the sandbox limitation and the unverified handover-drift lead for self-review.
+- `.reviews/IP-06C/round_25_integrity_after.json` — Verify all 85 candidate and 566 review-input hashes and snapshot Git state remained unchanged, record the no-verdict outcome, and document removal of Copilot-generated ignored caches.
+- `.reviews/EXECUTION_STATE.md` — Record R25 consumed at 25/40, its incomplete result, pending sandbox access resolution, and the unverified handover-drift lead; preserve IP-06D R07, IP-06E R22, and integration R01 gates.
+- `docs/PROJECT_CONTEXT.md` — Update the current review checkpoint with R25's incomplete outcome, sandbox issue, unverified lead, and the Owner's request to wait longer on the next adjacent-suite run.
+- `CHANGELOG.md` — Record the R25 assessment and post-run integrity result, including this changelog entry.
+- `.reviews/IP-06C-D-E_integration/round_01_revision_04_self_review_tests.log` and `round_01_revision_04_self_review_exit_status.txt` — Preserve the updated candidate's six-suite result: 385 tests passed in 1394.713 seconds with exit status 0.
+- `.reviews/IP-06C-D-E_integration/round_01_self_review_20261211.md` and `.reviews/IP-06C/round_25_assessment.md` — Record SR-02's verified remediation, complete 385-test/static-check results, and the still-incomplete independent R25 verdict.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Update validation results and retain IP-06C R26/IP-06D R07 as required gates, with R25's sandbox blocker and the Owner's longer-wait instruction.
+- `CHANGELOG.md` — Record the SR-02 full validation result and progress-tracker updates, including this changelog entry.
+- `.reviews/IP-06C-D-E_integration/round_01_sr02_pre_fix_probe.log` and `round_01_self_review_20261211.md` — Preserve the reproducible handover-commit plan-drift result, classify SR-02 as valid and in scope, compare prior findings/controls, and record the transition-bound remediation and pending full validation.
+- `.reviews/IP-06C/round_25_assessment.md` — Update the incomplete-attempt assessment with the independently verified SR-02 remediation and eight passing focused regressions, while retaining the missing verdict and sandbox blocker.
+- `peach/runner.py` — Verify the confirmed plan source under a lock at the handover audit event's SQLite commit boundary; retain a bounded presentation-only retry and fail closed on repeated source change.
+- `tests/test_runner_stages.py` — Add deterministic regressions for substantive plan drift immediately before handover commit and the presentation-only retry; preserve existing handover and SR-01 controls.
+- `.reviews/EXECUTION_STATE.md` and `docs/PROJECT_CONTEXT.md` — Record SR-02 remediation, focused test results, pending six-suite/static checks, IP-06C R26/IP-06D R07 gates, and the R25 sandbox blocker.
+- `CHANGELOG.md` — Record the SR-02 self-review finding, code/test changes, and pending full candidate validation, including this changelog entry.
+
+- `.reviews/EXECUTION_STATE.md` — Record the Owner-authorized IP-06C/D/E integration scope, verified base HEAD, 0/20 attempts, the exact 85-file/557-input snapshot manifests and hashes, pending self-review, and the explicit legacy-template versus active-workflow classification; preserve earlier authorization statements as historical.
+- `docs/PROJECT_CONTEXT.md` — Supersede the historical integration hold with the current authorized snapshot checkpoint, while retaining the IP-07A and V-11 boundaries.
+- `CHANGELOG.md` — Record the integration authorization and snapshot checkpoint, and this changelog entry.
 
 - `docs/PROJECT_CONTEXT.md` — Correct the IP-06E handoff to R21 remediation complete and R22 next, preserving the distinction between prior validation findings and product-run evidence.
 - `.reviews/IP-06E/round_22_prompt_revision_01.md` — Prepare the full-step R22 prompt with the complete prior finding history, R21 remediation checks, exact output paths, and explicit comparison of earlier candidate presence, prior validation, and product-run evidence.

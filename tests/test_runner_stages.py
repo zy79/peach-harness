@@ -15,6 +15,7 @@ from unittest.mock import patch
 import test_step_acceptance as acceptance_fixtures
 
 from peach import decisions as decisions_module
+from peach import report as report_module
 from peach import review as review_module
 from peach import runner as runner_module
 from peach.artifacts import ArtifactStore
@@ -48,6 +49,8 @@ from peach.runner import (
     SelfReviewHandback,
     StepRunRequest,
 )
+from peach.state import AuditEvent
+from peach.workspace import WorktreeIdentity, create_worktree
 from peach.sessions import (
     HandoverPacket,
     HandoverReceipt,
@@ -146,6 +149,7 @@ class _SyntheticServices:
         incomplete_self_review: bool = False,
         mutate_after_self_review: bool = False,
         missing_handover: bool = False,
+        malformed_handover_receipt: bool = False,
         missing_review: bool = False,
         reject_first_acceptance: bool = False,
         review_finding_first: bool = False,
@@ -171,6 +175,7 @@ class _SyntheticServices:
         self.incomplete_self_review = incomplete_self_review
         self.mutate_after_self_review = mutate_after_self_review
         self.missing_handover = missing_handover
+        self.malformed_handover_receipt = malformed_handover_receipt
         self.missing_review = missing_review
         self.reject_first_acceptance = reject_first_acceptance
         self.review_finding_first = review_finding_first
@@ -204,6 +209,8 @@ class _SyntheticServices:
         self.review_count = 0
         self.repair_count = 0
         self.handover_count = 0
+        self.handover_attempt_ids: list[str] = []
+        self.unavailable_handover_evidence_reference: str | None = None
         self.session_preflight_count = 0
         self.continuation_preflight_count = 0
         self.reviewer_preflight_count = 0
@@ -707,13 +714,13 @@ class _SyntheticServices:
         attempt_id: str,
     ) -> HandoverOutput:
         """Return a receipt for a context packet bound to the accepted result."""
-        del attempt_id
         if (
             session.native_session_id != handback.session.native_session_id
             or session.scope != handback.session.scope
         ):
             raise AssertionError("Handover used another coder session")
         self.handover_count += 1
+        self.handover_attempt_ids.append(attempt_id)
         payload = json.dumps(
             {
                 "run_id": request.run_id,
@@ -746,6 +753,13 @@ class _SyntheticServices:
         )
         if self.missing_handover:
             return HandoverOutput(packet, None)
+        if self.malformed_handover_receipt:
+            self.unavailable_handover_evidence_reference = uuid.uuid4().hex * 2
+            receipt = replace(
+                receipt,
+                handover_id=str(uuid.uuid4()),
+                evidence_reference=self.unavailable_handover_evidence_reference,
+            )
         return HandoverOutput(packet, receipt)
 
 
@@ -953,6 +967,220 @@ class RunnerStagesTests(unittest.TestCase):
         self.assertTrue(self.fixture.state.get_state(request.run_id).resumable)
         return checkpoint
 
+    def _assert_presentation_only_commit_retries(self, event_type: str) -> None:
+        """Require one formatting-only source race to retry the guarded commit."""
+        if event_type not in {
+            "evaluation_started",
+            "review_recorded",
+            "step_accepted_pass",
+        }:
+            raise ValueError(f"Unsupported commit event: {event_type}")
+
+        services = _SyntheticServices(
+            self.fixture,
+            self.binding_template,
+            self.policy,
+            fail_first_check=False,
+        )
+        request = self._request(services)
+        runner = Runner(
+            self.fixture.state,
+            self.fixture.workspace,
+            self.policy,
+            services,
+            self.gate,
+        )
+        original_transition = self.fixture.state._transition_impl
+        mutation_count = 0
+
+        def add_presentation_newline_before_commit(*args, **kwargs):
+            """Change only source formatting before the selected state commit."""
+            nonlocal mutation_count
+            if kwargs.get("event_type") == event_type and mutation_count == 0:
+                self.fixture.plan_path.write_bytes(
+                    b"\n" + self.fixture.plan_path.read_bytes()
+                )
+                mutation_count += 1
+            return original_transition(*args, **kwargs)
+
+        with (
+            patch.object(
+                self.fixture.state,
+                "_transition_impl",
+                side_effect=add_presentation_newline_before_commit,
+            ),
+            self._test_authorities(),
+        ):
+            result = runner.run_step(request)
+
+        events = self.fixture.state.audit_events(request.run_id)
+        self.assertEqual(mutation_count, 1)
+        self.assertEqual(
+            sum(event.event_type == event_type for event in events),
+            1,
+        )
+        self.assertNotIn("run_resumed", [event.event_type for event in events])
+        self.assertEqual(
+            self.fixture.state.get_state(request.run_id).stage,
+            "step_accepted",
+        )
+        self.assertTrue(result.handover_digest)
+
+    def test_presentation_only_evaluation_commit_race_retries(self) -> None:
+        """A safe presentation edit does not block evaluation publication."""
+        self._assert_presentation_only_commit_retries("evaluation_started")
+
+    def test_presentation_only_review_commit_race_retries(self) -> None:
+        """A safe presentation edit does not block a verified review record."""
+        self._assert_presentation_only_commit_retries("review_recorded")
+
+    def test_presentation_only_acceptance_commit_race_retries(self) -> None:
+        """A safe presentation edit does not block a verified acceptance."""
+        self._assert_presentation_only_commit_retries("step_accepted_pass")
+
+    def test_unrelated_stale_evaluation_is_not_retried_after_formatting_drift(
+        self,
+    ) -> None:
+        """A formatting edit cannot turn an unrelated stale decision into retry."""
+        services = _SyntheticServices(
+            self.fixture,
+            self.binding_template,
+            self.policy,
+            fail_first_check=False,
+        )
+        request = self._request(services)
+        runner = Runner(
+            self.fixture.state,
+            self.fixture.workspace,
+            self.policy,
+            services,
+            self.gate,
+        )
+        calls = 0
+
+        def raise_unrelated_stale(*args, **kwargs):
+            """Mutate presentation but report a stale cause unrelated to source."""
+            nonlocal calls
+            calls += 1
+            self.fixture.plan_path.write_bytes(
+                b"\n" + self.fixture.plan_path.read_bytes()
+            )
+            raise decisions_module.StaleDecisionError("unrelated stale decision")
+
+        with (
+            self._test_authorities(),
+            patch.object(
+                runner_module,
+                "record_evaluation",
+                side_effect=raise_unrelated_stale,
+            ),
+            self.assertRaises(ReconciliationRequired),
+        ):
+            runner.run_step(request)
+
+        events = self.fixture.state.audit_events(request.run_id)
+        self.assertEqual(calls, 1)
+        self.assertFalse(
+            any(event.event_type == "evaluation_started" for event in events)
+        )
+
+    def test_repeated_presentation_only_evaluation_race_stays_blocked(self) -> None:
+        """Repeated source instability gets one retry and cannot commit."""
+        services = _SyntheticServices(
+            self.fixture,
+            self.binding_template,
+            self.policy,
+            fail_first_check=False,
+        )
+        request = self._request(services)
+        runner = Runner(
+            self.fixture.state,
+            self.fixture.workspace,
+            self.policy,
+            services,
+            self.gate,
+        )
+        original_transition = self.fixture.state._transition_impl
+        mutation_count = 0
+
+        def mutate_each_evaluation_commit(*args, **kwargs):
+            """Force a new formatting edit at both bounded commit attempts."""
+            nonlocal mutation_count
+            if kwargs.get("event_type") == "evaluation_started":
+                mutation_count += 1
+                self.fixture.plan_path.write_bytes(
+                    b"\n" + self.fixture.plan_path.read_bytes()
+                )
+            return original_transition(*args, **kwargs)
+
+        with (
+            self._test_authorities(),
+            patch.object(
+                self.fixture.state,
+                "_transition_impl",
+                side_effect=mutate_each_evaluation_commit,
+            ),
+            self.assertRaises(ReconciliationRequired),
+        ):
+            runner.run_step(request)
+
+        events = self.fixture.state.audit_events(request.run_id)
+        self.assertEqual(mutation_count, 2)
+        self.assertEqual(self.fixture.state.get_state(request.run_id).stage, "blocked")
+        self.assertFalse(
+            any(event.event_type == "evaluation_started" for event in events)
+        )
+
+    def test_plan_drift_before_evaluation_recording_retains_check_evidence(
+        self,
+    ) -> None:
+        """A late check-to-evaluation drift retains its source-linked preview."""
+        services = _SyntheticServices(
+            self.fixture,
+            self.binding_template,
+            self.policy,
+            fail_first_check=False,
+        )
+        request = self._request(services)
+        runner = Runner(
+            self.fixture.state,
+            self.fixture.workspace,
+            self.policy,
+            services,
+            self.gate,
+        )
+        original_record_evaluation = runner_module.record_evaluation
+
+        def drift_before_evaluation_recording(*args, **kwargs):
+            """Change the confirmed source immediately before evaluation commit."""
+            self._mutate_confirmed_plan_source()
+            return original_record_evaluation(*args, **kwargs)
+
+        with (
+            self._test_authorities(),
+            patch.object(
+                runner_module,
+                "record_evaluation",
+                side_effect=drift_before_evaluation_recording,
+            ),
+            self.assertRaises(ReconciliationRequired) as raised,
+        ):
+            runner.run_step(request)
+
+        checkpoint = self._read_plan_drift_checkpoint(request, raised.exception)
+        events = self.fixture.state.audit_events(request.run_id)
+        checks_event = next(
+            event for event in events if event.event_type == "checks_passed"
+        )
+        checkpoint_references = set(checkpoint["evidence_references"])
+        self.assertTrue(set(checks_event.evidence).issubset(checkpoint_references))
+        self.assertEqual(services.check_count, 1)
+        self.assertEqual(services.review_count, 0)
+        self.assertEqual(events[-1].event_type, "run_resumed")
+        self.assertFalse(
+            any(event.event_type == "evaluation_started" for event in events)
+        )
+
     def test_reviewer_turn_plan_drift_retains_candidate_check_and_review_evidence(
         self,
     ) -> None:
@@ -1119,6 +1347,300 @@ class RunnerStagesTests(unittest.TestCase):
                 for event in self.fixture.state.audit_events(self.run_id)
             ),
         )
+
+    def test_handover_plan_drift_filters_unavailable_receipt_evidence(self) -> None:
+        """Unavailable receipt evidence must not replace handover drift lineage."""
+        services = _SyntheticServices(
+            self.fixture,
+            self.binding_template,
+            self.policy,
+            fail_first_check=False,
+            malformed_handover_receipt=True,
+        )
+        request = self._request(services)
+        runner = Runner(
+            self.fixture.state,
+            self.fixture.workspace,
+            self.policy,
+            services,
+            self.gate,
+        )
+        original_handover = services.handover
+
+        def mutate_after_handover(
+            instance: _SyntheticServices,
+            run_request: StepRunRequest,
+            handback: CoderHandback,
+            decision: object,
+            session: SessionEvidence,
+            attempt_id: str,
+        ) -> HandoverOutput:
+            output = original_handover(
+                run_request,
+                handback,
+                decision,
+                session,
+                attempt_id,
+            )
+            self._mutate_confirmed_plan_source()
+            return output
+
+        services.handover = MethodType(mutate_after_handover, services)
+        with (
+            self._test_authorities(),
+            self.assertRaises(ReconciliationRequired) as raised,
+        ):
+            runner.run_step(request)
+
+        checkpoint = self._read_plan_drift_checkpoint(request, raised.exception)
+        events = self.fixture.state.audit_events(self.run_id)
+        event_types = tuple(event.event_type for event in events)
+        accepted_event = next(
+            event for event in events if event.event_type == "step_accepted_pass"
+        )
+        references = set(checkpoint["evidence_references"])
+        self.assertTrue(set(accepted_event.evidence).issubset(references))
+        self.assertIsNotNone(services.unavailable_handover_evidence_reference)
+        self.assertNotIn(services.unavailable_handover_evidence_reference, references)
+        self.assertEqual(checkpoint["failure_category"], "plan_reconciliation")
+        self.assertEqual(checkpoint["failure_type"], "PlanReconciliationRequired")
+        self.assertNotIn("handover_confirmed", event_types)
+        self.assertEqual(len(services.handover_attempt_ids), 1)
+
+        handover_attempt_id = services.handover_attempt_ids[0]
+        coder_attempt_ids = [
+            event.attempt_id
+            for event in events
+            if event.event_type == "coder_attempt_started"
+        ]
+        self.assertTrue(coder_attempt_ids)
+        self.assertEqual(checkpoint["attempt_id"], handover_attempt_id)
+        self.assertEqual(checkpoint["coder_attempt_id"], coder_attempt_ids[-1])
+        self.assertNotEqual(checkpoint["attempt_id"], checkpoint["coder_attempt_id"])
+
+        handover_preflights = []
+        handover_formats = set()
+        for reference in references:
+            content = self.fixture.artifacts.read(reference)
+            try:
+                document = json.loads(content)
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                continue
+            if not isinstance(document, dict):
+                continue
+            if document.get("format") == "peach-runner-session-preflight-1":
+                handover_preflights.append(document)
+            if document.get("format") in {
+                "peach-handover-packet-1",
+                "peach-handover-receipt-1",
+            }:
+                handover_formats.add(document["format"])
+
+        phase_preflights = [
+            preflight
+            for preflight in handover_preflights
+            if preflight.get("phase") == "handover"
+        ]
+        self.assertEqual(len(phase_preflights), 1)
+        self.assertEqual(phase_preflights[0]["attempt_id"], handover_attempt_id)
+        self.assertEqual(
+            handover_formats,
+            {"peach-handover-packet-1", "peach-handover-receipt-1"},
+        )
+
+    def test_plan_drift_filters_unavailable_coder_handback_evidence(self) -> None:
+        """Unavailable coder output cannot replace the plan-drift checkpoint."""
+        services = _SyntheticServices(
+            self.fixture,
+            self.binding_template,
+            self.policy,
+            fail_first_check=False,
+        )
+        request = self._request(services)
+        runner = Runner(
+            self.fixture.state,
+            self.fixture.workspace,
+            self.policy,
+            services,
+            self.gate,
+        )
+        original_implement = services.implement
+        original_pause_for_plan_drift = runner._pause_for_plan_drift
+        returned_handbacks: list[CoderHandback] = []
+        implementation_attempt_ids: list[str] = []
+        unavailable_evidence = "a" * 64
+        unavailable_candidate = "b" * 64
+        unavailable_session_evidence = "c" * 64
+        unavailable_additional_evidence = "d" * 64
+
+        def mutate_after_implementation(
+            instance: _SyntheticServices,
+            run_request: StepRunRequest,
+            attempt_id: str,
+            session: SessionEvidence,
+        ) -> CoderHandback:
+            handback = original_implement(run_request, attempt_id, session)
+            changed_handback = replace(
+                handback,
+                evidence_reference=unavailable_evidence,
+                candidate_digest=unavailable_candidate,
+                session=replace(
+                    handback.session,
+                    evidence_reference=unavailable_session_evidence,
+                ),
+            )
+            self._mutate_confirmed_plan_source()
+            returned_handbacks.append(changed_handback)
+            implementation_attempt_ids.append(attempt_id)
+            return changed_handback
+
+        services.implement = MethodType(mutate_after_implementation, services)
+
+        def add_unavailable_additional_evidence(
+            run_request: StepRunRequest,
+            error: object,
+            **kwargs: object,
+        ) -> ReconciliationRequired:
+            """Exercise the final checkpoint boundary with another bad ref."""
+            references = kwargs["evidence_references"]
+            self.assertIsInstance(references, tuple)
+            kwargs["evidence_references"] = (
+                *references,
+                unavailable_additional_evidence,
+            )
+            return original_pause_for_plan_drift(
+                run_request,
+                error,
+                **kwargs,
+            )
+
+        with (
+            self._test_authorities(),
+            patch.object(
+                runner,
+                "_pause_for_plan_drift",
+                side_effect=add_unavailable_additional_evidence,
+            ),
+            self.assertRaises(ReconciliationRequired) as raised,
+        ):
+            runner.run_step(request)
+
+        checkpoint = self._read_plan_drift_checkpoint(request, raised.exception)
+        handback = returned_handbacks[0]
+        references = set(checkpoint["evidence_references"])
+        self.assertEqual(checkpoint["failure_category"], "plan_reconciliation")
+        self.assertEqual(checkpoint["failure_type"], "PlanReconciliationRequired")
+        self.assertEqual(checkpoint["attempt_id"], implementation_attempt_ids[0])
+        self.assertEqual(checkpoint["coder_attempt_id"], handback.attempt_id)
+        self.assertEqual(
+            checkpoint["coder_session_id"], handback.session.native_session_id
+        )
+        self.assertIsNone(checkpoint["candidate_digest"])
+        self.assertNotIn(unavailable_evidence, references)
+        self.assertNotIn(unavailable_candidate, references)
+        self.assertNotIn(unavailable_session_evidence, references)
+        self.assertNotIn(unavailable_additional_evidence, references)
+        self.assertIn(checkpoint["failure_evidence_reference"], references)
+        self.assertEqual(self.fixture.state.get_state(request.run_id).stage, "blocked")
+        self.assertTrue(self.fixture.state.get_state(request.run_id).resumable)
+        self.assertEqual(services.implementation_count, 1)
+        self.assertEqual(services.self_review_count, 0)
+
+        implementation_preflights = []
+        for reference in references:
+            try:
+                document = json.loads(self.fixture.artifacts.read(reference))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                continue
+            if not isinstance(document, dict):
+                continue
+            if (
+                document.get("format") == "peach-runner-session-preflight-1"
+                and document.get("phase") == "implementation"
+            ):
+                implementation_preflights.append(document)
+        self.assertEqual(len(implementation_preflights), 1)
+        self.assertEqual(
+            implementation_preflights[0]["attempt_id"], implementation_attempt_ids[0]
+        )
+
+    def _pause_with_candidate_digest(self, candidate_digest: str) -> dict[str, object]:
+        """Pause a ready run with a supplied candidate claim for validation."""
+        services = _SyntheticServices(
+            self.fixture,
+            self.binding_template,
+            self.policy,
+            fail_first_check=False,
+        )
+        request = self._request(services)
+        runner = Runner(
+            self.fixture.state,
+            self.fixture.workspace,
+            self.policy,
+            services,
+            self.gate,
+        )
+        handback = replace(
+            services._handback("checkpoint-coder-attempt"),
+            candidate_digest=candidate_digest,
+        )
+        error = runner._pause(
+            request,
+            reason="Hold candidate identity for a focused regression.",
+            handback=handback,
+            finding_ids=(),
+            evidence_references=(handback.evidence_reference, candidate_digest),
+            attempt_id="checkpoint-operation-attempt",
+            candidate_digest=candidate_digest,
+        )
+        checkpoint = json.loads(self.fixture.artifacts.read(error.checkpoint_digest))
+        self.assertEqual(checkpoint["attempt_id"], "checkpoint-operation-attempt")
+        self.assertEqual(checkpoint["coder_attempt_id"], "checkpoint-coder-attempt")
+        self.assertEqual(
+            checkpoint["coder_session_id"], handback.session.native_session_id
+        )
+        self.assertIn(handback.evidence_reference, checkpoint["evidence_references"])
+        return checkpoint
+
+    def test_pause_does_not_promote_available_non_candidate_artifact(self) -> None:
+        """Artifact availability alone cannot establish checkpoint candidate ID."""
+        ordinary_digest = self.fixture.artifacts.publish(b"ordinary available bytes")
+
+        checkpoint = self._pause_with_candidate_digest(ordinary_digest)
+
+        self.assertIsNone(checkpoint["candidate_digest"])
+        self.assertNotIn(ordinary_digest, checkpoint["evidence_references"])
+
+    def test_pause_does_not_promote_cross_workspace_candidate(self) -> None:
+        """A sealed candidate from another managed workspace is not retained."""
+        primary = WorktreeIdentity.inspect(self.fixture.root / "primary")
+        other_workspace = create_worktree(
+            primary,
+            self.fixture.root / "other-candidate-worktree",
+            self.fixture.workspace.base_commit,
+        )
+        other_candidate = seal_candidate(
+            self.fixture.artifacts,
+            other_workspace,
+            included_paths=("candidate.py",),
+            authorized_uses=("review", "test"),
+        )
+
+        checkpoint = self._pause_with_candidate_digest(other_candidate.digest)
+
+        self.assertIsNone(checkpoint["candidate_digest"])
+        self.assertNotIn(other_candidate.digest, checkpoint["evidence_references"])
+
+    def test_pause_retains_same_workspace_candidate_after_source_drift(self) -> None:
+        """A held checkpoint keeps its last sealed candidate across source drift."""
+        stale_candidate_digest = self.fixture.candidate.digest
+        candidate_path = self.fixture.workspace.identity.root.path / "candidate.py"
+        candidate_path.write_text("VALUE = 99\n", encoding="utf-8")
+
+        checkpoint = self._pause_with_candidate_digest(stale_candidate_digest)
+
+        self.assertEqual(checkpoint["candidate_digest"], stale_candidate_digest)
+        self.assertIn(stale_candidate_digest, checkpoint["evidence_references"])
 
     def test_review_commit_plan_drift_uses_source_linked_checkpoint(self) -> None:
         """A plan race rejected by review commit retains its candidate evidence."""
@@ -1686,6 +2208,223 @@ class RunnerStagesTests(unittest.TestCase):
         for reference in handover_references:
             self.assertIn(reference, checkpoint["evidence_references"])
 
+    def test_plan_drift_at_handover_commit_retains_receipts(self) -> None:
+        """A source edit before the handover commit prevents confirmation."""
+        services = _SyntheticServices(
+            self.fixture,
+            self.binding_template,
+            self.policy,
+            fail_first_check=False,
+        )
+        request = self._request(services)
+        runner = Runner(
+            self.fixture.state,
+            self.fixture.workspace,
+            self.policy,
+            services,
+            self.gate,
+        )
+        original_handover = services.handover
+        outputs: list[HandoverOutput] = []
+
+        def retain_handover_output(
+            instance: _SyntheticServices,
+            run_request: StepRunRequest,
+            handback: CoderHandback,
+            decision: StepDecisionResult,
+            session: SessionEvidence,
+            attempt_id: str,
+        ) -> HandoverOutput:
+            output = original_handover(
+                run_request,
+                handback,
+                decision,
+                session,
+                attempt_id,
+            )
+            outputs.append(output)
+            return output
+
+        services.handover = MethodType(retain_handover_output, services)
+        original_transition = Runner._transition
+        mutation_count = 0
+
+        def mutate_before_handover_commit(
+            instance: Runner,
+            run_request: StepRunRequest,
+            **kwargs: object,
+        ) -> AuditEvent:
+            nonlocal mutation_count
+            if kwargs.get("event_type") == "handover_confirmed":
+                mutation_count += 1
+                self._mutate_confirmed_plan_source()
+            return original_transition(instance, run_request, **kwargs)
+
+        with (
+            patch.object(Runner, "_transition", mutate_before_handover_commit),
+            self._test_authorities(),
+            self.assertRaises(ReconciliationRequired) as raised,
+        ):
+            runner.run_step(request)
+
+        checkpoint = self._read_plan_drift_checkpoint(request, raised.exception)
+        events = self.fixture.state.audit_events(self.run_id)
+        references = set(checkpoint["evidence_references"])
+        accepted_event = next(
+            event for event in events if event.event_type == "step_accepted_pass"
+        )
+        self.assertEqual(mutation_count, 1)
+        self.assertTrue(set(accepted_event.evidence).issubset(references))
+        self.assertIn(outputs[0].receipt.evidence_reference, references)
+        self.assertNotIn(
+            "handover_confirmed",
+            tuple(event.event_type for event in events),
+        )
+        handover_formats = set()
+        for reference in references:
+            try:
+                document = json.loads(self.fixture.artifacts.read(reference))
+            except (OSError, TypeError, ValueError):
+                continue
+            if isinstance(document, dict):
+                handover_formats.add(document.get("format"))
+        self.assertTrue(
+            {
+                "peach-handover-packet-1",
+                "peach-handover-receipt-1",
+            }.issubset(handover_formats)
+        )
+
+    def test_presentation_only_drift_at_handover_commit_retries(self) -> None:
+        """A formatting-only source update is carried before handover commit."""
+        services = _SyntheticServices(
+            self.fixture,
+            self.binding_template,
+            self.policy,
+            fail_first_check=False,
+        )
+        request = self._request(services)
+        runner = Runner(
+            self.fixture.state,
+            self.fixture.workspace,
+            self.policy,
+            services,
+            self.gate,
+        )
+        original_transition = Runner._transition
+        mutation_count = 0
+
+        def add_presentation_newline_before_commit(
+            instance: Runner,
+            run_request: StepRunRequest,
+            **kwargs: object,
+        ) -> AuditEvent:
+            nonlocal mutation_count
+            if kwargs.get("event_type") == "handover_confirmed" and mutation_count == 0:
+                self.fixture.plan_path.write_bytes(
+                    b"\n" + self.fixture.plan_path.read_bytes()
+                )
+                mutation_count += 1
+            return original_transition(instance, run_request, **kwargs)
+
+        with (
+            patch.object(Runner, "_transition", add_presentation_newline_before_commit),
+            self._test_authorities(),
+        ):
+            result = runner.run_step(request)
+
+        events = self.fixture.state.audit_events(self.run_id)
+        self.assertEqual(mutation_count, 1)
+        self.assertEqual(
+            sum(event.event_type == "handover_confirmed" for event in events),
+            1,
+        )
+        self.assertNotIn("run_resumed", [event.event_type for event in events])
+        self.assertTrue(result.handover_digest)
+
+    def test_candidate_drift_at_handover_commit_blocks_confirmation(self) -> None:
+        """A candidate mutation at the audit boundary cannot confirm handover."""
+        services = _SyntheticServices(
+            self.fixture,
+            self.binding_template,
+            self.policy,
+            fail_first_check=False,
+        )
+        request = self._request(services)
+        runner = Runner(
+            self.fixture.state,
+            self.fixture.workspace,
+            self.policy,
+            services,
+            self.gate,
+        )
+        original_transition = Runner._transition
+        mutation_count = 0
+
+        def mutate_candidate_before_handover_commit(
+            instance: Runner,
+            run_request: StepRunRequest,
+            **kwargs: object,
+        ) -> AuditEvent:
+            nonlocal mutation_count
+            if kwargs.get("event_type") == "handover_confirmed":
+                mutation_count += 1
+                candidate_path = (
+                    self.fixture.workspace.identity.root.path / "candidate.py"
+                )
+                candidate_path.write_text("VALUE = 999\n", encoding="utf-8")
+            return original_transition(instance, run_request, **kwargs)
+
+        with (
+            patch.object(
+                Runner,
+                "_transition",
+                mutate_candidate_before_handover_commit,
+            ),
+            self._test_authorities(),
+            self.assertRaises(ReconciliationRequired) as raised,
+        ):
+            runner.run_step(request)
+
+        checkpoint = json.loads(
+            self.fixture.artifacts.read(raised.exception.checkpoint_digest)
+        )
+        events = self.fixture.state.audit_events(request.run_id)
+        references = set(checkpoint["evidence_references"])
+        accepted_event = next(
+            event for event in events if event.event_type == "step_accepted_pass"
+        )
+        self.assertEqual(mutation_count, 1)
+        self.assertTrue(set(accepted_event.evidence).issubset(references))
+        self.assertEqual(
+            checkpoint["candidate_digest"], services.current_candidate.digest
+        )
+        self.assertEqual(self.fixture.state.get_state(request.run_id).stage, "blocked")
+        self.assertNotIn(
+            "handover_confirmed",
+            tuple(event.event_type for event in events),
+        )
+        self.assertEqual(
+            (self.fixture.workspace.identity.root.path / "candidate.py").read_text(
+                encoding="utf-8"
+            ),
+            "VALUE = 999\n",
+        )
+        handover_formats = set()
+        for reference in references:
+            try:
+                document = json.loads(self.fixture.artifacts.read(reference))
+            except (OSError, TypeError, ValueError):
+                continue
+            if isinstance(document, dict):
+                handover_formats.add(document.get("format"))
+        self.assertTrue(
+            {
+                "peach-handover-packet-1",
+                "peach-handover-receipt-1",
+            }.issubset(handover_formats)
+        )
+
     def _run_with_reviewer_preflight_candidate_drift(
         self,
         phase: str,
@@ -1903,6 +2642,1010 @@ class RunnerStagesTests(unittest.TestCase):
                     )
 
         self.assertEqual(first_result.decision.action, "accept_pass")
+
+    def test_handover_history_rejects_attempt_reuse_across_roles(self) -> None:
+        """Live replay keeps handover IDs unique across the full attempt graph."""
+        _result, services = self._run(
+            self_review_findings_first=True,
+            review_finding_first=True,
+            dispute_first_finding=True,
+            fail_first_check=True,
+            max_review_attempts=3,
+        )
+        request = self._request(services)
+        runner = Runner(
+            self.fixture.state,
+            self.fixture.workspace,
+            self.policy,
+            services,
+            self.gate,
+        )
+        confirmed = load_confirmed_plan(self.fixture.artifacts, request.plan_digest)
+        events = tuple(self.fixture.state.audit_events(self.run_id))
+        handover_index = next(
+            index
+            for index, event in enumerate(events)
+            if event.event_type == "handover_confirmed"
+        )
+        handover_event = events[handover_index]
+
+        def rebind_handover_attempt(attempt_id: str) -> AuditEvent:
+            """Update handover records to consistently claim another attempt."""
+            preflight = json.loads(
+                self.fixture.artifacts.read(handover_event.evidence[3])
+            )
+            preflight["attempt_id"] = attempt_id
+            preflight_reference = self.fixture.artifacts.publish(
+                runner_module._canonical_json(preflight)
+            )
+            evidence = list(handover_event.evidence)
+            evidence[3] = preflight_reference
+            if len(evidence) == 5:
+                attempt_record = json.loads(self.fixture.artifacts.read(evidence[4]))
+                attempt_record["attempt_id"] = attempt_id
+                attempt_record["preflight_reference"] = preflight_reference
+                evidence[4] = self.fixture.artifacts.publish(
+                    runner_module._canonical_json(attempt_record)
+                )
+            return replace(
+                handover_event,
+                attempt_id=attempt_id,
+                evidence=tuple(evidence),
+            )
+
+        repair_trigger = next(
+            event for event in events if event.event_type == "self_review_findings"
+        )
+        intermediate_repair_start = next(
+            event
+            for event in events
+            if event.event_type == "coder_attempt_started"
+            and event.version > repair_trigger.version
+        )
+        dispute_attempt = next(
+            event for event in events if event.event_type == "dispute_review_recorded"
+        )
+        role_attempts = [
+            ("intermediate repair coder", intermediate_repair_start),
+            ("dispute reviewer", dispute_attempt),
+            (
+                "self-review",
+                next(e for e in events if e.event_type == "self_review_clear"),
+            ),
+            ("checks", next(e for e in events if e.event_type == "checks_passed")),
+            ("reviewer", next(e for e in events if e.event_type == "review_recorded")),
+        ]
+        checks_event = next(
+            event for event in events if event.event_type == "checks_passed"
+        )
+        for evidence_reference in checks_event.evidence:
+            try:
+                evidence_document = json.loads(
+                    self.fixture.artifacts.read(evidence_reference)
+                )
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                continue
+            if not isinstance(evidence_document, dict):
+                continue
+            if evidence_document.get("format") == "peach-check-receipt-3":
+                role_attempts.append(
+                    (
+                        "per-command check receipt",
+                        evidence_document["attempt_id"],
+                    )
+                )
+        self.assertGreater(len(role_attempts), 4)
+
+        for role, source in role_attempts:
+            with self.subTest(role=role):
+                source_attempt_id = (
+                    source if isinstance(source, str) else source.attempt_id
+                )
+                self.assertIsNotNone(source_attempt_id)
+                forged_events = list(events)
+                forged_events[handover_index] = rebind_handover_attempt(
+                    source_attempt_id
+                )
+                expected_error = (
+                    "Accepted cumulative check receipts cannot be reproduced"
+                    if role == "per-command check receipt"
+                    else "run attempt ID is reused across roles"
+                )
+                with self.assertRaisesRegex(
+                    RunnerBlockedError,
+                    expected_error,
+                ):
+                    runner._verify_handover_history(
+                        request, confirmed, tuple(forged_events)
+                    )
+
+        with self.subTest(role="another handover"):
+            second_handover = replace(
+                handover_event,
+                version=max(event.version for event in events) + 1,
+                command_id=(
+                    f"runner:{self.run_id}:{self.fixture.items[1].id}:"
+                    f"handover_confirmed:{handover_event.attempt_id}"
+                ),
+            )
+            with self.assertRaisesRegex(
+                RunnerBlockedError,
+                "handover attempt ID is reused within the run",
+            ):
+                runner._verify_handover_history(
+                    request, confirmed, (*events, second_handover)
+                )
+
+    def test_handover_history_rejects_malformed_repair_history(self) -> None:
+        """Live and public replay validate earlier repairs and their phases."""
+        result, services = self._run(
+            self_review_findings_first=True,
+            fail_first_check=True,
+        )
+        request = self._request(services)
+        runner = Runner(
+            self.fixture.state,
+            self.fixture.workspace,
+            self.policy,
+            services,
+            self.gate,
+        )
+        confirmed = load_confirmed_plan(self.fixture.artifacts, request.plan_digest)
+        events = tuple(self.fixture.state.audit_events(self.run_id))
+        binding = result.binding
+        evaluation_index = next(
+            index
+            for index, event in enumerate(events)
+            if event.event_type == "evaluation_started"
+            and decisions_module._evaluation_binding(self.fixture.artifacts, event)
+            == binding
+        )
+        review_index = next(
+            index
+            for index, event in enumerate(events)
+            if event.event_type == "review_recorded"
+            and event.evidence
+            and event.evidence[0] == result.review.digest
+        )
+
+        report_module._validate_accepted_step_coder_lifecycle(
+            self.fixture.artifacts,
+            events,
+            start_index=0,
+            evaluation_index=evaluation_index,
+            review_index=review_index,
+            binding=binding,
+            review=result.review,
+        )
+
+        repair_events = [
+            event
+            for event in events
+            if event.event_type
+            in {"self_review_findings", "checks_failed", "repair_context_saved"}
+        ]
+        self.assertGreaterEqual(len(repair_events), 2)
+        runner._verify_repair_context_chain(request, events)
+        source_attempt_start = next(
+            event for event in events if event.event_type == "coder_attempt_started"
+        )
+        missing_source_start = tuple(
+            event for event in events if event is not source_attempt_start
+        )
+        with self.assertRaisesRegex(
+            RunnerBlockedError,
+            "Repair handback has no preceding unique coder attempt start",
+        ):
+            runner._verify_repair_context_chain(request, missing_source_start)
+        source_handback = next(
+            event for event in events if event.event_type == "coder_handback"
+        )
+        malformed_handback = replace(source_handback, attempt_id=["invalid-id"])
+        malformed_handback_events = list(events)
+        malformed_handback_events[source_handback.version - 1] = malformed_handback
+        with self.assertRaisesRegex(
+            RunnerBlockedError,
+            "Repair handback has no preceding unique coder attempt start",
+        ):
+            runner._verify_repair_context_chain(
+                request,
+                tuple(malformed_handback_events),
+            )
+        missing_start_evaluation_index = next(
+            index
+            for index, event in enumerate(missing_source_start)
+            if event.event_type == "evaluation_started"
+            and decisions_module._evaluation_binding(self.fixture.artifacts, event)
+            == binding
+        )
+        with self.assertRaisesRegex(
+            report_module.FinalReportError,
+            "Coder handback has no preceding unique attempt start",
+        ):
+            report_module._validate_coder_repair_history(
+                self.fixture.artifacts,
+                missing_source_start,
+                start_index=0,
+                evaluation_index=missing_start_evaluation_index,
+                binding=binding,
+            )
+        prior_context = json.loads(
+            self.fixture.artifacts.read(repair_events[-2].evidence[-1])
+        )
+        latest_context_event = repair_events[-1]
+        latest_context = json.loads(
+            self.fixture.artifacts.read(latest_context_event.evidence[-1])
+        )
+        latest_context["finding_ids"] = [
+            finding_id
+            for finding_id in latest_context["finding_ids"]
+            if finding_id not in prior_context["finding_ids"]
+        ]
+        latest_context["repair_context"] = [
+            item
+            for item in latest_context["repair_context"]
+            if item not in prior_context["repair_context"]
+        ]
+        dropped_obligations_reference = self.fixture.artifacts.publish(
+            runner_module._canonical_json(latest_context)
+        )
+        dropped_obligations_history = list(events)
+        dropped_obligations_history[latest_context_event.version - 1] = replace(
+            latest_context_event,
+            evidence=(
+                *latest_context_event.evidence[:-1],
+                dropped_obligations_reference,
+            ),
+        )
+        with self.assertRaisesRegex(
+            RunnerBlockedError,
+            "Successive repair contexts do not retain prior obligations",
+        ):
+            runner._verify_repair_context_chain(
+                request,
+                tuple(dropped_obligations_history),
+            )
+
+        repair_trigger = next(
+            event for event in events if event.event_type == "self_review_findings"
+        )
+
+        def assert_repair_history_rejected(
+            mutated_trigger: AuditEvent,
+        ) -> None:
+            """Require live and public replay to reject one trigger mutation."""
+            mutated_events = list(events)
+            mutated_events[mutated_trigger.version - 1] = mutated_trigger
+            with self.assertRaisesRegex(
+                RunnerBlockedError,
+                "Accepted coder lifecycle is invalid",
+            ):
+                runner._verify_handover_history(
+                    request, confirmed, tuple(mutated_events)
+                )
+            with self.assertRaises(report_module.FinalReportError):
+                report_module._validate_accepted_step_coder_lifecycle(
+                    self.fixture.artifacts,
+                    tuple(mutated_events),
+                    start_index=0,
+                    evaluation_index=evaluation_index,
+                    review_index=review_index,
+                    binding=binding,
+                    review=result.review,
+                )
+
+        repair_context_reference = repair_trigger.evidence[-1]
+        source_handback_reference = repair_trigger.evidence[0]
+        empty_finding_context = json.loads(
+            self.fixture.artifacts.read(repair_context_reference)
+        )
+        empty_finding_context["finding_ids"] = []
+        empty_finding_reference = self.fixture.artifacts.publish(
+            runner_module._canonical_json(empty_finding_context)
+        )
+        assert_repair_history_rejected(
+            replace(
+                repair_trigger,
+                evidence=(*repair_trigger.evidence[:-1], empty_finding_reference),
+            )
+        )
+
+        duplicate_evidence_context = json.loads(
+            self.fixture.artifacts.read(repair_context_reference)
+        )
+        references = duplicate_evidence_context["evidence_references"]
+        duplicate_evidence_context["evidence_references"] = [
+            references[0],
+            references[0],
+            *references[2:],
+        ]
+        duplicate_context_reference = self.fixture.artifacts.publish(
+            runner_module._canonical_json(duplicate_evidence_context)
+        )
+        assert_repair_history_rejected(
+            replace(
+                repair_trigger,
+                evidence=(
+                    *duplicate_evidence_context["evidence_references"],
+                    duplicate_context_reference,
+                ),
+            )
+        )
+
+        legacy_context = json.loads(
+            self.fixture.artifacts.read(repair_context_reference)
+        )
+        legacy_context["format"] = "peach-runner-repair-context-1"
+        legacy_context.pop("trigger_attempt_id")
+        legacy_context_reference = self.fixture.artifacts.publish(
+            runner_module._canonical_json(legacy_context)
+        )
+        legacy_repair_history = list(events)
+        legacy_repair_history[repair_trigger.version - 1] = replace(
+            repair_trigger,
+            evidence=(*repair_trigger.evidence[:-1], legacy_context_reference),
+        )
+        with self.assertRaisesRegex(
+            RunnerBlockedError,
+            "Accepted coder lifecycle is invalid",
+        ):
+            runner._verify_handover_history(
+                request, confirmed, tuple(legacy_repair_history)
+            )
+        with self.assertRaisesRegex(
+            report_module.FinalReportError,
+            "Repair context is noncanonical or incomplete",
+        ):
+            report_module._validate_accepted_step_coder_lifecycle(
+                self.fixture.artifacts,
+                tuple(legacy_repair_history),
+                start_index=0,
+                evaluation_index=evaluation_index,
+                review_index=review_index,
+                binding=binding,
+                review=result.review,
+            )
+
+        repair_start_index = next(
+            index
+            for index, event in enumerate(events)
+            if event.event_type == "coder_attempt_started"
+            and event.version > repair_trigger.version
+        )
+        repair_start = events[repair_start_index]
+        self.assertIn(repair_context_reference, repair_start.evidence)
+        missing_start_context = list(events)
+        missing_start_context[repair_start_index] = replace(
+            repair_start,
+            evidence=tuple(
+                reference
+                for reference in repair_start.evidence
+                if reference != repair_context_reference
+            ),
+        )
+        with self.assertRaisesRegex(
+            RunnerBlockedError,
+            "Accepted coder lifecycle is invalid",
+        ):
+            runner._verify_handover_history(
+                request, confirmed, tuple(missing_start_context)
+            )
+        with self.assertRaisesRegex(
+            report_module.FinalReportError,
+            "Repair attempt start does not retain its triggering context",
+        ):
+            report_module._validate_accepted_step_coder_lifecycle(
+                self.fixture.artifacts,
+                tuple(missing_start_context),
+                start_index=0,
+                evaluation_index=evaluation_index,
+                review_index=review_index,
+                binding=binding,
+                review=result.review,
+            )
+
+        missing_start_handback = list(events)
+        missing_start_handback[repair_start_index] = replace(
+            repair_start,
+            evidence=tuple(
+                reference
+                for reference in repair_start.evidence
+                if reference != source_handback_reference
+            ),
+        )
+        with self.assertRaisesRegex(
+            report_module.FinalReportError,
+            "Repair attempt start does not retain its triggering context",
+        ):
+            report_module._validate_accepted_step_coder_lifecycle(
+                self.fixture.artifacts,
+                tuple(missing_start_handback),
+                start_index=0,
+                evaluation_index=evaluation_index,
+                review_index=review_index,
+                binding=binding,
+                review=result.review,
+            )
+
+        mismatched_trigger_context = json.loads(
+            self.fixture.artifacts.read(repair_context_reference)
+        )
+        mismatched_trigger_context["trigger_attempt_id"] = str(uuid.uuid4())
+        mismatched_trigger_reference = self.fixture.artifacts.publish(
+            runner_module._canonical_json(mismatched_trigger_context)
+        )
+        mismatched_trigger_events = list(events)
+        mismatched_trigger_events[repair_trigger.version - 1] = replace(
+            repair_trigger,
+            evidence=(
+                *repair_trigger.evidence[:-1],
+                mismatched_trigger_reference,
+            ),
+        )
+        with self.assertRaisesRegex(
+            report_module.FinalReportError,
+            "Repair context",
+        ):
+            report_module._validate_accepted_step_coder_lifecycle(
+                self.fixture.artifacts,
+                tuple(mismatched_trigger_events),
+                start_index=0,
+                evaluation_index=evaluation_index,
+                review_index=review_index,
+                binding=binding,
+                review=result.review,
+            )
+
+        later_context_event = next(
+            event for event in events if event.event_type == "checks_failed"
+        )
+        later_context = json.loads(
+            self.fixture.artifacts.read(later_context_event.evidence[-1])
+        )
+        prior_context_event = next(
+            event for event in events if event.event_type == "self_review_findings"
+        )
+        prior_context = json.loads(
+            self.fixture.artifacts.read(prior_context_event.evidence[-1])
+        )
+        later_context["finding_ids"] = [
+            finding_id
+            for finding_id in later_context["finding_ids"]
+            if finding_id not in prior_context["finding_ids"]
+        ]
+        later_context["repair_context"] = [
+            item
+            for item in later_context["repair_context"]
+            if item not in prior_context["repair_context"]
+        ]
+        dropped_prior_obligations_reference = self.fixture.artifacts.publish(
+            runner_module._canonical_json(later_context)
+        )
+        dropped_prior_obligations = list(events)
+        dropped_prior_obligations[later_context_event.version - 1] = replace(
+            later_context_event,
+            evidence=(
+                *later_context_event.evidence[:-1],
+                dropped_prior_obligations_reference,
+            ),
+        )
+        with self.assertRaisesRegex(
+            report_module.FinalReportError,
+            "Successive repair contexts do not retain their prior trigger",
+        ):
+            report_module._validate_accepted_step_coder_lifecycle(
+                self.fixture.artifacts,
+                tuple(dropped_prior_obligations),
+                start_index=0,
+                evaluation_index=evaluation_index,
+                review_index=review_index,
+                binding=binding,
+                review=result.review,
+            )
+
+        checks_failed_index = next(
+            index
+            for index, event in enumerate(events)
+            if event.event_type == "checks_failed"
+        )
+        checks_failed_event = events[checks_failed_index]
+        malformed_context = json.loads(
+            self.fixture.artifacts.read(checks_failed_event.evidence[-1])
+        )
+        malformed_context["passed"] = True
+        malformed_context_reference = self.fixture.artifacts.publish(
+            runner_module._canonical_json(malformed_context)
+        )
+        malformed_checks_failed = list(events)
+        malformed_checks_failed[checks_failed_index] = replace(
+            checks_failed_event,
+            evidence=(
+                *checks_failed_event.evidence[:-1],
+                malformed_context_reference,
+            ),
+        )
+        with self.assertRaisesRegex(
+            RunnerBlockedError,
+            "Accepted coder lifecycle is invalid",
+        ):
+            runner._verify_handover_history(
+                request, confirmed, tuple(malformed_checks_failed)
+            )
+        with self.assertRaisesRegex(report_module.FinalReportError, "Repair context"):
+            report_module._validate_accepted_step_coder_lifecycle(
+                self.fixture.artifacts,
+                tuple(malformed_checks_failed),
+                start_index=0,
+                evaluation_index=evaluation_index,
+                review_index=review_index,
+                binding=binding,
+                review=result.review,
+            )
+
+        repair_handback_index = next(
+            index
+            for index in reversed(range(len(events)))
+            if events[index].event_type == "coder_handback"
+            and json.loads(self.fixture.artifacts.read(events[index].evidence[2]))[
+                "session_preflight_phase"
+            ]
+            == "fix"
+        )
+        repair_handback = events[repair_handback_index]
+        repair_binding = json.loads(
+            self.fixture.artifacts.read(repair_handback.evidence[2])
+        )
+        repair_preflight = json.loads(
+            self.fixture.artifacts.read(repair_binding["session_preflight_reference"])
+        )
+        repair_preflight["phase"] = "implementation"
+        repair_binding["session_preflight_phase"] = "implementation"
+        repair_binding["session_preflight_reference"] = self.fixture.artifacts.publish(
+            runner_module._canonical_json(repair_preflight)
+        )
+        repair_binding_reference = self.fixture.artifacts.publish(
+            runner_module._canonical_json(repair_binding)
+        )
+        malformed_phase = list(events)
+        malformed_phase[repair_handback_index] = replace(
+            repair_handback,
+            evidence=(
+                *repair_handback.evidence[:-1],
+                repair_binding_reference,
+            ),
+        )
+        with self.assertRaisesRegex(
+            RunnerBlockedError,
+            "Accepted coder lifecycle is invalid",
+        ):
+            runner._verify_handover_history(request, confirmed, tuple(malformed_phase))
+        with self.assertRaisesRegex(
+            report_module.FinalReportError,
+            "phase differs from the step repair sequence",
+        ):
+            report_module._validate_accepted_step_coder_lifecycle(
+                self.fixture.artifacts,
+                tuple(malformed_phase),
+                start_index=0,
+                evaluation_index=evaluation_index,
+                review_index=review_index,
+                binding=binding,
+                review=result.review,
+            )
+
+    def test_handover_history_rejects_forged_lifecycle_envelopes(self) -> None:
+        """Live replay applies public actor and stage checks to role events."""
+        _result, services = self._run(fail_first_check=False)
+        request = self._request(services)
+        runner = Runner(
+            self.fixture.state,
+            self.fixture.workspace,
+            self.policy,
+            services,
+            self.gate,
+        )
+        confirmed = load_confirmed_plan(self.fixture.artifacts, request.plan_digest)
+        events = tuple(self.fixture.state.audit_events(self.run_id))
+        decisions_module._validate_decision_lifecycle(
+            events,
+            self.run_id,
+            self.policy.runner_id,
+        )
+
+        for event_type in (
+            "coder_handback",
+            "self_review_clear",
+            "checks_passed",
+        ):
+            event_index = next(
+                index
+                for index, event in enumerate(events)
+                if event.event_type == event_type
+            )
+            event = events[event_index]
+            for field, value in (
+                ("actor", "forged-actor"),
+                ("stage", "tampered-stage"),
+            ):
+                with self.subTest(event_type=event_type, field=field):
+                    forged_events = list(events)
+                    forged_events[event_index] = replace(event, **{field: value})
+                    with self.assertRaisesRegex(
+                        RunnerBlockedError,
+                        "Run lifecycle history is invalid",
+                    ):
+                        runner._verify_handover_history(
+                            request,
+                            confirmed,
+                            tuple(forged_events),
+                        )
+                    with self.assertRaises(decisions_module.DecisionError):
+                        decisions_module._validate_decision_lifecycle(
+                            tuple(forged_events),
+                            self.run_id,
+                            self.policy.runner_id,
+                        )
+
+    def test_handover_history_rejects_malformed_coder_lifecycle_records(
+        self,
+    ) -> None:
+        """Live replay applies the public structural handback checks."""
+        result, services = self._run(fail_first_check=False)
+        request = self._request(services)
+        runner = Runner(
+            self.fixture.state,
+            self.fixture.workspace,
+            self.policy,
+            services,
+            self.gate,
+        )
+        confirmed = load_confirmed_plan(self.fixture.artifacts, request.plan_digest)
+        events = tuple(self.fixture.state.audit_events(self.run_id))
+        binding = result.binding
+        review = result.review
+        evaluation_index = next(
+            index
+            for index, event in enumerate(events)
+            if event.event_type == "evaluation_started"
+            and decisions_module._evaluation_binding(self.fixture.artifacts, event)
+            == binding
+        )
+        review_index = next(
+            index
+            for index, event in enumerate(events)
+            if event.event_type == "review_recorded"
+            and event.evidence
+            and event.evidence[0] == review.digest
+        )
+        self_review_index = next(
+            index
+            for index, event in enumerate(events)
+            if event.event_type == "self_review_clear"
+            and runner._event_step_id(event) == binding.step_id
+        )
+        checks_index = next(
+            index
+            for index, event in enumerate(events)
+            if event.event_type == "checks_passed"
+            and runner._event_step_id(event) == binding.step_id
+            and event.version > events[self_review_index].version
+        )
+
+        malformed_self_review = list(events)
+        self_review_event = events[self_review_index]
+        self_review_record = json.loads(
+            self.fixture.artifacts.read(self_review_event.evidence[-1])
+        )
+        self_review_record["verdict"] = "findings"
+        self_review_record["finding_ids"] = ["R11-F02-SYNTHETIC"]
+        self_review_reference = self.fixture.artifacts.publish(
+            runner_module._canonical_json(self_review_record)
+        )
+        malformed_self_review[self_review_index] = replace(
+            self_review_event,
+            evidence=(*self_review_event.evidence[:-1], self_review_reference),
+        )
+        checks_event = events[checks_index]
+        checks_record = json.loads(
+            self.fixture.artifacts.read(checks_event.evidence[-1])
+        )
+        checks_record["self_review_verdict"] = "findings"
+        checks_record["self_review_record_reference"] = self_review_reference
+        checks_reference = self.fixture.artifacts.publish(
+            runner_module._canonical_json(checks_record)
+        )
+        checks_evidence = list(checks_event.evidence)
+        checks_evidence[-2] = self_review_reference
+        checks_evidence[-1] = checks_reference
+        malformed_self_review[checks_index] = replace(
+            checks_event,
+            evidence=tuple(checks_evidence),
+        )
+
+        malformed_checks = list(events)
+        checks_record = json.loads(
+            self.fixture.artifacts.read(checks_event.evidence[-1])
+        )
+        checks_record["passed"] = False
+        malformed_checks_reference = self.fixture.artifacts.publish(
+            runner_module._canonical_json(checks_record)
+        )
+        malformed_checks[checks_index] = replace(
+            checks_event,
+            evidence=(*checks_event.evidence[:-1], malformed_checks_reference),
+        )
+
+        for label, forged_events, expected_message in (
+            (
+                "self-review",
+                tuple(malformed_self_review),
+                "Accepted self-review handback differs",
+            ),
+            (
+                "passing checks",
+                tuple(malformed_checks),
+                "Accepted passing-check handback differs",
+            ),
+        ):
+            with self.subTest(record=label):
+                with self.assertRaisesRegex(
+                    RunnerBlockedError,
+                    "Accepted coder lifecycle is invalid",
+                ):
+                    runner._verify_handover_history(request, confirmed, forged_events)
+                with self.assertRaisesRegex(
+                    report_module.FinalReportError,
+                    expected_message,
+                ):
+                    report_module._validate_accepted_step_coder_lifecycle(
+                        self.fixture.artifacts,
+                        forged_events,
+                        start_index=0,
+                        evaluation_index=evaluation_index,
+                        review_index=review_index,
+                        binding=binding,
+                        review=review,
+                    )
+
+    def test_handover_history_rejects_final_check_attempt_reuse(self) -> None:
+        """Live handover ownership includes final and cumulative check IDs."""
+        _first_result, first_services = self._run(fail_first_check=False)
+        request = self._request(first_services)
+        runner = Runner(
+            self.fixture.state,
+            self.fixture.workspace,
+            self.policy,
+            first_services,
+            self.gate,
+        )
+        next_services = _SyntheticServices(
+            self.fixture,
+            replace(
+                self.binding_template,
+                step_id=self.fixture.items[1].id,
+                evaluation_id="handover-final-check-attempt-reuse",
+            ),
+            self.policy,
+            fail_first_check=False,
+        )
+        next_services.coder_scope = first_services.handover_scope
+        next_services.check_count = first_services.check_count
+        next_request = replace(
+            self._request(next_services),
+            step_id=self.fixture.items[1].id,
+            next_step_id=None,
+            handover_scope=None,
+        )
+        next_runner = Runner(
+            self.fixture.state,
+            self.fixture.workspace,
+            self.policy,
+            next_services,
+            self.gate,
+        )
+        with self._test_authorities():
+            next_runner.run_step(next_request)
+            next_runner.complete_plan(next_request)
+
+        confirmed = load_confirmed_plan(self.fixture.artifacts, request.plan_digest)
+        events = tuple(self.fixture.state.audit_events(self.run_id))
+        handover_index = next(
+            index
+            for index, event in enumerate(events)
+            if event.event_type == "handover_confirmed"
+        )
+        handover_event = events[handover_index]
+        final_check_event = next(
+            event for event in events if event.event_type == "plan_final_checks_passed"
+        )
+        final_check_record = report_module.load_final_check_attempt(
+            self.fixture.artifacts,
+            final_check_event.evidence[0],
+        )
+
+        for role, attempt_id in (
+            ("final plan check", final_check_event.attempt_id),
+            *(
+                ("cumulative receipt", value)
+                for value in final_check_record["cumulative_attempt_ids"]
+            ),
+        ):
+            self.assertIsNotNone(attempt_id)
+            with self.subTest(role=role):
+                preflight = json.loads(
+                    self.fixture.artifacts.read(handover_event.evidence[3])
+                )
+                preflight["attempt_id"] = attempt_id
+                preflight_reference = self.fixture.artifacts.publish(
+                    runner_module._canonical_json(preflight)
+                )
+                attempt_record = json.loads(
+                    self.fixture.artifacts.read(handover_event.evidence[4])
+                )
+                attempt_record["attempt_id"] = attempt_id
+                attempt_record["preflight_reference"] = preflight_reference
+                attempt_reference = self.fixture.artifacts.publish(
+                    runner_module._canonical_json(attempt_record)
+                )
+                evidence = list(handover_event.evidence)
+                evidence[3] = preflight_reference
+                evidence[4] = attempt_reference
+                forged_events = list(events)
+                forged_events[handover_index] = replace(
+                    handover_event,
+                    attempt_id=attempt_id,
+                    evidence=tuple(evidence),
+                )
+                with self.assertRaisesRegex(
+                    RunnerBlockedError,
+                    "run attempt ID is reused across roles",
+                ):
+                    runner._verify_handover_history(
+                        request, confirmed, tuple(forged_events)
+                    )
+
+    def test_public_completion_replay_rejects_repair_and_dispute_attempt_reuse(
+        self,
+    ) -> None:
+        """Public replay owns intermediate repair and dispute attempts globally."""
+        _first_result, first_services = self._run(
+            self_review_findings_first=True,
+            review_finding_first=True,
+            dispute_first_finding=True,
+            fail_first_check=True,
+            max_review_attempts=3,
+        )
+        next_services = _SyntheticServices(
+            self.fixture,
+            replace(
+                self.binding_template,
+                step_id=self.fixture.items[1].id,
+                evaluation_id="public-replay-attempt-ownership",
+            ),
+            self.policy,
+            fail_first_check=False,
+        )
+        next_services.coder_scope = first_services.handover_scope
+        next_services.current_candidate = first_services.current_candidate
+        next_services.check_count = first_services.check_count
+        next_request = replace(
+            self._request(next_services),
+            step_id=self.fixture.items[1].id,
+            next_step_id=None,
+            handover_scope=None,
+        )
+        next_runner = Runner(
+            self.fixture.state,
+            self.fixture.workspace,
+            self.policy,
+            next_services,
+            self.gate,
+        )
+        report_references: list[str] = []
+
+        def stop_before_end(_run_id: str, **kwargs: object) -> None:
+            """Capture the valid report while preserving an open run."""
+            report_references.extend(kwargs["evidence"])
+            raise RuntimeError("captured report before terminal commit")
+
+        with (
+            self._test_authorities(),
+            patch.object(self.fixture.state, "end_run", stop_before_end),
+            self.assertRaisesRegex(RuntimeError, "captured report"),
+        ):
+            next_runner.run_step(next_request)
+            next_runner.complete_plan(next_request)
+
+        self.assertEqual(len(report_references), 1)
+        report_reference = report_references[0]
+        events = tuple(self.fixture.state.audit_events(self.run_id))
+        handover_index = next(
+            index
+            for index, event in enumerate(events)
+            if event.event_type == "handover_confirmed"
+        )
+        handover_event = events[handover_index]
+        repair_trigger = next(
+            event for event in events if event.event_type == "self_review_findings"
+        )
+        repair_start = next(
+            event
+            for event in events
+            if event.event_type == "coder_attempt_started"
+            and event.version > repair_trigger.version
+        )
+        dispute_event = next(
+            event for event in events if event.event_type == "dispute_review_recorded"
+        )
+        current_state = self.fixture.state.get_state(self.run_id)
+        original_audit_events = self.fixture.state.audit_events
+        original_get_state = self.fixture.state.get_state
+
+        for role, source in (
+            ("intermediate repair coder", repair_start),
+            ("dispute reviewer", dispute_event),
+        ):
+            with self.subTest(role=role):
+                attempt_id = source.attempt_id
+                self.assertIsNotNone(attempt_id)
+                preflight = json.loads(
+                    self.fixture.artifacts.read(handover_event.evidence[3])
+                )
+                preflight["attempt_id"] = attempt_id
+                preflight_reference = self.fixture.artifacts.publish(
+                    runner_module._canonical_json(preflight)
+                )
+                attempt_record = json.loads(
+                    self.fixture.artifacts.read(handover_event.evidence[4])
+                )
+                attempt_record["attempt_id"] = attempt_id
+                attempt_record["preflight_reference"] = preflight_reference
+                attempt_reference = self.fixture.artifacts.publish(
+                    runner_module._canonical_json(attempt_record)
+                )
+                evidence = list(handover_event.evidence)
+                evidence[3] = preflight_reference
+                evidence[4] = attempt_reference
+                forged_events = list(events)
+                forged_events[handover_index] = replace(
+                    handover_event,
+                    attempt_id=attempt_id,
+                    evidence=tuple(evidence),
+                )
+                replay_events = tuple(forged_events)
+                replay_state = replace(current_state, version=len(replay_events))
+
+                def events_for_run(run_id: str) -> tuple[AuditEvent, ...]:
+                    return (
+                        replay_events
+                        if run_id == self.run_id
+                        else original_audit_events(run_id)
+                    )
+
+                def state_for_run(run_id: str):
+                    return (
+                        replay_state
+                        if run_id == self.run_id
+                        else original_get_state(run_id)
+                    )
+
+                with (
+                    self._test_authorities(),
+                    patch.object(self.fixture.state, "audit_events", events_for_run),
+                    patch.object(self.fixture.state, "get_state", state_for_run),
+                    self.assertRaisesRegex(
+                        report_module.FinalReportError,
+                        "A run attempt ID is reused across roles",
+                    ),
+                ):
+                    report_module.validate_final_report_for_completion(
+                        self.fixture.artifacts,
+                        self.fixture.state,
+                        report_reference,
+                        run_id=self.run_id,
+                        events=replay_events,
+                        run_state=replay_state,
+                    )
 
     def test_candidate_mutation_after_self_review_lease_blocks_review(self) -> None:
         """A lease-boundary candidate change prevents self-review launch."""
@@ -2446,6 +4189,7 @@ class RunnerStagesTests(unittest.TestCase):
             ),
         )
         self_review_evidence = self.fixture.artifacts.publish(b"self-review")
+        self_review_attempt_id = str(uuid.uuid4())
         repair_context = ("Fix the declared edge case.",)
         finding_ids = ("self-review-issue-1",)
         repair_context_reference = runner._persist_repair_context(
@@ -2453,6 +4197,7 @@ class RunnerStagesTests(unittest.TestCase):
             handback,
             binding_reference,
             trigger="self_review_findings",
+            trigger_attempt_id=self_review_attempt_id,
             finding_ids=finding_ids,
             repair_context=repair_context,
             evidence_references=(handback.evidence_reference, self_review_evidence),
@@ -2461,6 +4206,7 @@ class RunnerStagesTests(unittest.TestCase):
             request,
             stage="fix_required",
             event_type="self_review_findings",
+            attempt_id=self_review_attempt_id,
             evidence=(
                 handback.evidence_reference,
                 self_review_evidence,
@@ -4807,16 +6553,113 @@ class RunnerStagesTests(unittest.TestCase):
         self.assertEqual(self.fixture.state.get_state(self.run_id).stage, "blocked")
 
     def test_missing_handover_receipt_preserves_acceptance_and_blocks(self) -> None:
-        """Missing receiver acknowledgment cannot advance the accepted step."""
-        with self.assertRaises(ReconciliationRequired):
-            self._run(missing_handover=True)
-
-        events = tuple(
-            event.event_type for event in self.fixture.state.audit_events(self.run_id)
+        """A missing receipt retains the handover attempt and preflight lineage."""
+        self._assert_handover_failure_checkpoint(
+            missing_handover=True,
+            expected_output_state="not_returned",
+            expected_formats={"peach-handover-packet-1"},
         )
-        self.assertIn("step_accepted_pass", events)
-        self.assertNotIn("handover_confirmed", events)
-        self.assertEqual(self.fixture.state.get_state(self.run_id).stage, "blocked")
+
+    def test_malformed_handover_receipt_retains_output_evidence(self) -> None:
+        """A malformed receipt is retained with the exact failed handover."""
+        self._assert_handover_failure_checkpoint(
+            malformed_handover_receipt=True,
+            expected_output_state="malformed",
+            expected_formats={
+                "peach-handover-packet-1",
+                "peach-handover-receipt-1",
+            },
+        )
+
+    def _assert_handover_failure_checkpoint(
+        self,
+        *,
+        expected_output_state: str,
+        expected_formats: set[str],
+        missing_handover: bool = False,
+        malformed_handover_receipt: bool = False,
+    ) -> None:
+        """Check a post-return handover failure keeps its exact recovery lineage."""
+        services = _SyntheticServices(
+            self.fixture,
+            self.binding_template,
+            self.policy,
+            missing_handover=missing_handover,
+            malformed_handover_receipt=malformed_handover_receipt,
+        )
+        request = self._request(services)
+        runner = Runner(
+            self.fixture.state,
+            self.fixture.workspace,
+            self.policy,
+            services,
+            self.gate,
+        )
+
+        with (
+            self._test_authorities(),
+            self.assertRaises(ReconciliationRequired) as raised,
+        ):
+            runner.run_step(request)
+
+        checkpoint = json.loads(
+            self.fixture.artifacts.read(raised.exception.checkpoint_digest)
+        )
+        events = self.fixture.state.audit_events(request.run_id)
+        event_types = tuple(event.event_type for event in events)
+        self.assertIn("step_accepted_pass", event_types)
+        self.assertNotIn("handover_confirmed", event_types)
+        self.assertEqual(self.fixture.state.get_state(request.run_id).stage, "blocked")
+        self.assertEqual(len(services.handover_attempt_ids), 1)
+        handover_attempt_id = services.handover_attempt_ids[0]
+        coder_attempt_ids = [
+            event.attempt_id
+            for event in events
+            if event.event_type == "coder_attempt_started"
+        ]
+        self.assertTrue(coder_attempt_ids)
+        self.assertEqual(checkpoint["attempt_id"], handover_attempt_id)
+        self.assertEqual(checkpoint["coder_attempt_id"], coder_attempt_ids[-1])
+        self.assertNotEqual(checkpoint["attempt_id"], checkpoint["coder_attempt_id"])
+        self.assertEqual(checkpoint["output_state"], expected_output_state)
+
+        references = set(checkpoint["evidence_references"])
+        if malformed_handover_receipt:
+            self.assertIsNotNone(services.unavailable_handover_evidence_reference)
+            self.assertNotIn(
+                services.unavailable_handover_evidence_reference,
+                references,
+            )
+        accepted_event = next(
+            event for event in events if event.event_type == "step_accepted_pass"
+        )
+        self.assertTrue(set(accepted_event.evidence).issubset(references))
+        preflights = []
+        handover_formats = set()
+        for reference in references:
+            content = self.fixture.artifacts.read(reference)
+            try:
+                document = json.loads(content)
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                continue
+            if not isinstance(document, dict):
+                continue
+            if document.get("format") == "peach-runner-session-preflight-1":
+                preflights.append(document)
+            if document.get("format") in {
+                "peach-handover-packet-1",
+                "peach-handover-receipt-1",
+            }:
+                handover_formats.add(document["format"])
+
+        handover_preflights = [
+            preflight
+            for preflight in preflights
+            if preflight.get("phase") == "handover"
+        ]
+        self.assertEqual(len(handover_preflights), 1)
+        self.assertEqual(handover_preflights[0]["attempt_id"], handover_attempt_id)
+        self.assertTrue(expected_formats.issubset(handover_formats))
 
     def test_handover_must_name_the_next_confirmed_plan_step(self) -> None:
         """A mismatched recipient step is rejected before implementation."""
