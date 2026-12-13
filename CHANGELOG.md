@@ -2,6 +2,17 @@
 
 ## 2026-12-13
 
+- `docs/PROMPT_METHOD_TEMPLATE` — Add a pre-review invariant/evidence matrix
+  covering writers, readers, state transitions, durable-write interruption
+  cuts, positive paths, single-condition mutations, and historical regression
+  tests. Set compact prompt/report budgets, prohibit narration and repeated
+  logs, reuse candidate-bound full-suite evidence to avoid redundant reruns,
+  and make the reviewer count configurable from one to three (default one)
+  with count-aware roles, round accounting, artifacts, and PASS criteria.
+- `docs/PROJECT_CONTEXT.md` — Record the Owner-authorized prompt-method update,
+  its current hash, and clarify that this template does not override active
+  review authority or consumed attempt counts.
+- `CHANGELOG.md` — Record this prompt-method update.
 - `peach/runner.py` — Validate rejection rebuilds with the shared ordered
   repair-chain rules, bind the rejection decision to its exact event evidence
   and request/plan/workspace identity, and reconstruct interrupted post-

@@ -1,4 +1,4 @@
-# Implementation and Three-Agent Independent Review Workflow
+# Implementation and Configurable Independent Review Workflow
 
 ## 0. Execution Parameters
 
@@ -6,14 +6,18 @@
 PLAN_FILE: docs/IMPLEMENTATION_PLAN_20261203.md
 TARGET_STEPS: IP-06C, IP-06D, IP-06E
 MAX_REVIEW_ROUNDS: 10
-REVIEW_AGENTS: A, B, C
+REVIEW_AGENT_COUNT: 1  # Default per gate; choose 1, 2, or 3 before its first review.
+MAX_REVIEW_REPORT_WORDS: 1600
+MAX_ASSESSMENT_WORDS: 2200
 ```
 
-Execute TARGET_STEPS sequentially and autonomously using the mandatory implementation, self-review, parallel independent review, consolidated assessment, and remediation workflow below.
+Execute TARGET_STEPS sequentially and autonomously using the mandatory implementation, self-review, independent review, consolidated assessment, and remediation workflow below. `REVIEW_AGENT_COUNT` is an explicit cost/independence choice for each gate: use one reviewer by default to reduce duplicated work and output; choose two or three when risk or desired independent perspectives justify the extra cost. For multi-step work, record the selected count separately for each step gate and the integration gate before its first review. Keep each count fixed for that gate and all its rounds; do not reduce it after seeing a verdict or finding.
 
 Resolve PLAN_FILE relative to the repository root unless an absolute path is provided. Treat PLAN_FILE as the authoritative implementation plan for execution scope, step definitions, dependencies, deliverables, acceptance criteria, and step-specific review instructions.
 
-A review round is one batch of three independent Copilot CLI invocations against the same frozen implementation state. MAX_REVIEW_ROUNDS is a hard limit per target step and, separately, for the applicable integration review (up to 60 reviewer invocations per gate). Failed, interrupted, malformed, blocked, and re-evaluation batches count toward this limit. Do not reset counters when resuming or revisiting a step.
+A review round allocates exactly `REVIEW_AGENT_COUNT` independent Copilot CLI invocations against the same frozen implementation state. A partial launch still consumes that round; record the number actually launched separately. `MAX_REVIEW_ROUNDS` limits batches per target step and separately for integration; the maximum invocation count is the fixed agent count multiplied by the round limit. Failed, interrupted, malformed, blocked, and re-evaluation batches count. Persist both batch and invocation counts. Do not reset counters when resuming or revisiting a step.
+
+Keep user-facing progress updates to meaningful milestones, blockers, and requested status checks. Do not narrate routine tool calls or repeat information already in the review artifacts.
 
 ## 1. Execution Scope
 
@@ -35,13 +39,42 @@ For each target step:
 4. Run relevant tests, linting, and validation checks.
 5. Fix all genuine in-scope defects identified during self-review, regardless of severity.
 6. Repeat self-review and testing until no known in-scope defects remain.
-7. Prepare the frozen review input and launch the three-agent independent review batch.
+7. Prepare the frozen review input and launch the configured independent review batch.
 
 Do not rely solely on passing tests as evidence of implementation correctness.
 
-## 3. Independent Reviewer Configuration and Parallel Execution
+### 2.1 Comprehensive Self-Review Before Independent Review
 
-Use three independent GitHub Copilot CLI processes, each with the following mandatory configuration:
+The goal is to find defects before the independent review so later rounds are less likely, without reducing review coverage or verification quality. Before freezing a candidate, create and complete a concise invariant and evidence matrix from the authoritative requirements, design, current diff, and relevant unchanged code:
+
+| Criterion / invariant | Writers and state transitions | Readers, callers and replay paths | Durable-write interruption cuts | Positive case | Negative mutation / regression check | Evidence / status |
+| --- | --- | --- | --- | --- | --- | --- |
+
+For each material invariant, trace the complete producer-to-consumer path and record the concrete code locations and evidence. Include all applicable:
+
+- Writers, validators, readers, recovery paths, public replay paths, APIs, and call sites; explicitly compare parallel implementations of the same contract (for example, live handling versus persisted replay).
+- Challenge matrix completeness in both directions: enumerate each writer's consumers and each reader's possible writers. Search by event, schema, or state type as well as function name; do not derive coverage only from changed lines or earlier findings.
+- State transitions, event ordering, identity and scope bindings, authorization, idempotency, concurrency assumptions, and compatibility rules.
+- Every durable write boundary and interruption point immediately before and after it; follow recovery from each held or partially saved state through authorization, persistence, retry, and completion.
+- At least one valid path and targeted negative mutations for important fields and evidence: missing, duplicate, extra, reordered, stale, mismatched, or incorrectly bound records as applicable. Change one material condition at a time so a regression proves the precise invariant. For parity rules, pass the same valid and mutated history through each relevant implementation path and compare outcomes.
+- Tests for each accepted regression finding and neighboring paths. A passing existing test is not evidence for an untested branch.
+
+Then perform a fresh pass over the complete diff and affected call graph, including unchanged dependencies, to find omissions, unintended changes, error-path gaps, and interactions between invariants. Map every historical valid finding to its fix and regression test. Batch related fixes by root cause, then rerun the matrix and relevant checks. Do not hand off while an applicable matrix row is incomplete, a finding lacks a disposition, or a required check is failing. Record blockers explicitly.
+
+This matrix is a discovery aid, not proof of correctness and not a substitute for independent review. Do not lower acceptance criteria, omit dimensions, or add repeated review rounds solely to compensate for an incomplete self-review.
+
+### 2.2 Token-Efficient Prompts and Reports
+
+- Keep prompts focused: identify authoritative files and sections, changed paths, relevant dependencies, canonical prior findings, and required checks. Reference bundled reports and evidence by path instead of copying their full text or repeating summaries. Preserve enough context for a reviewer to work independently.
+- Require no progress narration, tool transcripts, raw test output, repeated summaries, or duplicated explanations. Report commands with final status and useful counts; point to saved logs for detail.
+- Use compact tables and concise evidence statements. Include each required coverage and acceptance row once; avoid restating the same evidence in multiple sections. State limitations and finding evidence precisely.
+- Keep each report within `MAX_REVIEW_REPORT_WORDS` and the consolidated assessment within `MAX_ASSESSMENT_WORDS` where practical. These are output budgets, never permission to omit required coverage, evidence, findings, or uncertainty. If the scope needs more room, raise the budget before launch and record why.
+- If a report includes forbidden narration but still contains all required evidence, matrices, and a clear final verdict, record the protocol deviation and assess the content; do not spend another round merely to regenerate narration-free prose. If required evidence or verdict content is missing, the report is invalid and follow the normal review-again rules.
+- Avoid redundant expensive verification: reviewers should inspect the frozen candidate-bound full-suite log and independently run focused checks or reproductions relevant to their analysis. Do not have every reviewer rerun the same long suite unless required by the step or justified by stale, unbound, suspect, or invalidated evidence.
+
+## 3. Independent Reviewer Configuration and Batch Execution
+
+Launch exactly `REVIEW_AGENT_COUNT` independent GitHub Copilot CLI processes. The count is 1–3, selected and recorded before the first round for that gate. Every selected reviewer uses the following mandatory configuration:
 
 - Model: `mai-code-2-flash`
 - Reasoning effort: `max`
@@ -56,11 +89,15 @@ copilot --allow-all \
   -p "..."
 ```
 
-Verify CLI arguments, model availability, and the ability to run three independent processes concurrently against the locally installed Copilot CLI before the first batch. Do not substitute another model or reasoning effort or silently fall back to sequential review. If the required configuration cannot be used, stop and report the blocker.
+Verify the required CLI arguments and model availability before the first invocation. If the configured count is greater than one, also verify that many isolated sessions can run concurrently; launch all selected reviewers before waiting for any. For a single reviewer, concurrency is not required. Do not silently change the selected count, substitute another model or reasoning effort, or convert a multi-reviewer batch to sequential execution. If the required configuration cannot be used, stop and report the blocker.
 
 ### 3.1 Reviewer Roles and Full-Coverage Requirement
 
-Every reviewer must independently perform a full-step review. The roles below define additional depth, not exclusive ownership or permission to skip other applicable dimensions.
+Every selected reviewer must independently perform a full-step review. The roles below define additional depth, not exclusive ownership or permission to skip any applicable dimension. Assign roles according to the fixed count:
+
+- Count 1: Reviewer A covers the full review and all A/B/C deep-dive areas.
+- Count 2: Reviewer A covers the A and C deep dives; Reviewer B covers the B deep dive. Both perform the full common review.
+- Count 3: Assign A, B, and C as shown below.
 
 | Reviewer | Role | Mandatory deep-dive focus |
 | --- | --- | --- |
@@ -68,9 +105,9 @@ Every reviewer must independently perform a full-step review. The roles below de
 | B | Reliability, Security and Data Integrity | Failure modes, exception handling, recovery, retries, idempotency, concurrency, race conditions, state consistency, transactions, authorization, input validation, security, privacy, performance and resource management |
 | C | Architecture, Integration and Verification | Design compliance, architecture, interfaces and cross-component contracts, upstream/downstream dependencies, configuration, compatibility, deployment risks, tests, regression risks, maintainability and observability |
 
-All three reviewers must inspect the complete relevant implementation, applicable unchanged dependencies, authoritative specifications, acceptance criteria, and tests. All three must complete the common review dimensions in Section 5, with deeper investigation in their assigned role. Each reviewer must report every genuine in-scope defect discovered, even outside its assigned focus.
+Every selected reviewer must inspect the complete relevant implementation, applicable unchanged dependencies, authoritative specifications, acceptance criteria, and tests. Each must complete the common review dimensions in Section 5, with deeper investigation in the assigned role areas, and report every genuine in-scope defect discovered. A single reviewer still performs every required pass; the lower count reduces duplicated independent effort, not coverage.
 
-A finding does not require agreement from multiple reviewers to be valid. Independent overlap is intentional: different reasoning paths may expose different defects. Three reviewers using the same model still have correlated limitations; agreement is not proof of correctness.
+A finding does not require agreement from multiple reviewers to be valid. When multiple reviewers are selected, independent overlap may expose different defects, but reviewers using the same model still have correlated limitations; agreement is not proof of correctness. Record the selected count so a one-reviewer result is never described as multi-agent consensus.
 
 ### 3.2 Frozen Review State and Independence
 
@@ -78,19 +115,19 @@ Before launching a batch:
 
 1. Capture a reproducible identity of the current review input: HEAD, relevant tracked/staged/unstaged changes, relevant untracked files, and content hashes or equivalent manifest for the review scope, including requirements, design, plan, configuration and tests. Do not use HEAD or `git status` alone as the snapshot identity. Record the baseline for comparison across rounds. Where permitted, retain a reproducible historical code reference or scoped patch and relevant untracked-file contents in the ignored review area, so later reviewers can verify defect origin rather than relying on hashes alone. Do not copy secrets or unrelated private data; if reliable historical content cannot be retained, use UNKNOWN_ORIGIN when evidence is insufficient.
 2. Record the relevant working tree state, including unrelated user changes, so unauthorized modifications can be detected without reverting legitimate work.
-3. Generate all three prompts and allocate separate report, stderr, and process-status paths before starting any reviewer.
+3. Generate one tailored prompt per selected reviewer and allocate separate report, stderr, and process-status paths before starting any reviewer.
 4. Provide each reviewer with the same frozen code and authoritative documents, but its own role-specific prompt and fresh session. Do not allow any reviewer to consume another reviewer's current-round output, logs, prompts, verdict, or findings. Do not give reviewers self-review conclusions.
-5. Prefer isolated equivalent review environments when reviewers need to run commands that write caches, temporary files, databases, build outputs, or other shared state. If using a shared checkout, prohibit edits to project inputs and isolate test output, temp directories and mutable resources per reviewer. Do not run concurrently conflicting tests against shared mutable services; use isolated resources or coordinate only those tests serially, while the three review sessions remain concurrent. Never operate on production or shared external data. If safe verification cannot be arranged, record the limitation and mark the affected mandatory verification BLOCKED.
+5. Prefer isolated equivalent review environments when reviewers need to run commands that write caches, temporary files, databases, build outputs, or other shared state. If using a shared checkout, prohibit edits to project inputs and isolate test output, temp directories and mutable resources per reviewer. Do not run concurrently conflicting tests against shared mutable services; use isolated resources or coordinate only those tests serially while keeping independent review sessions concurrent. Never operate on production or shared external data. If safe verification cannot be arranged, record the limitation and mark the affected mandatory verification BLOCKED.
 
-Launch all three processes before waiting for any of them. Codex must not change the implementation, plan, requirements, tests, configuration, or other review inputs while any reviewer is active. Reviewers are review-only; `--allow-all` grants capability, not authorization to edit files. Where practical, enforce read-only access to project inputs in addition to prompt instructions.
+Launch all selected processes before waiting for any of them. Codex must not change the implementation, plan, requirements, tests, configuration, or other review inputs while any reviewer is active. Reviewers are review-only; `--allow-all` grants capability, not authorization to edit files. Where practical, enforce read-only access to project inputs in addition to prompt instructions.
 
-Wait for all three processes to terminate, collect their individual exit statuses, validate all reports, and compare the post-batch working tree and review input manifest against the baseline before assessing findings or modifying code. If unauthorized modifications or conflicting test side effects compromise the frozen state, investigate, preserve user changes, and invalidate all affected reports; if shared-state integrity cannot be established, invalidate the entire batch. Do not blindly revert files. A matching before/after manifest is not proof that transient mutations never occurred; use isolation where necessary.
+Wait for every selected process to terminate, collect its exit status, validate each report, and compare the post-batch working tree and review input manifest against the baseline before assessing findings or modifying code. If unauthorized modifications or conflicting test side effects compromise the frozen state, investigate, preserve user changes, and invalidate affected reports; if shared-state integrity cannot be established, invalidate the batch. Do not blindly revert files. A matching before/after manifest is not proof that transient mutations never occurred; use isolation where necessary.
 
-Do not begin remediation when the first reviewer finishes. Do not treat one or two PASS verdicts as sufficient. Never substitute majority voting for evidence-based review or the unanimous quality gate.
+Do not begin remediation until all selected reviewers finish. Require every selected reviewer to return a justified PASS in the same valid batch; never use majority voting. With one reviewer, require that reviewer's complete evidence-backed PASS and describe it as a single independent review, not consensus.
 
 ## 4. Dynamic Review Prompt Generation
 
-Generate a separate tailored prompt for each reviewer, target step, and round. Construct one common step-specific review instruction set and append the appropriate reviewer role and required deep-dive objectives. All three prompts must preserve the same mandatory step-specific requirements and acceptance criteria.
+Generate a separate tailored prompt for each selected reviewer, target step, and round. Construct one common step-specific review instruction set and append the assigned role and deep-dive objectives. Every prompt must preserve the same mandatory step-specific requirements and acceptance criteria.
 
 Derive review criteria from:
 
@@ -101,7 +138,7 @@ Derive review criteria from:
 - Required tests and validation criteria.
 - Edge cases, failure scenarios, security, data integrity and regression risks.
 
-If PLAN_FILE contains a dedicated review prompt for the current step, use it as the primary review instructions for all three reviewers, preserving its substantive requirements and supplementing it with this mandatory protocol. Do not reuse a generic review prompt across different steps. Do not narrow a step-specific requirement based on reviewer role.
+If PLAN_FILE contains a dedicated review prompt for the current step, use it as the primary review instructions for every selected reviewer, preserving its substantive requirements and supplementing it with this mandatory protocol. Do not reuse a generic review prompt across different steps. Do not narrow a step-specific requirement based on reviewer role.
 
 Each prompt must explicitly include:
 
@@ -111,6 +148,7 @@ Each prompt must explicitly include:
 - Paths to relevant requirements and design documents.
 - Review scope and required review dimensions; any supplied file list is a starting point, not a restriction on discovering relevant dependencies.
 - Mandatory acceptance criteria, verification requirements, report format and verdict rules.
+- The no-narration rule and configured report word budget.
 - Instructions prohibiting edits, access to peer current-round outputs, and premature termination.
 - For later rounds, locations of previous review reports, consolidated assessments, and remediation evidence, with instructions to consult them only during the historical verification phase below.
 
@@ -142,7 +180,7 @@ Before detailed review, independently establish the scope inventory:
 
 ### 5.2 Separate Mandatory Review Passes
 
-Every reviewer must perform a distinct pass for each applicable dimension below and document the coverage of that pass. A, B and C must additionally investigate their assigned deep-dive focus in greater detail.
+Every reviewer must perform a distinct pass for each applicable dimension below and document the coverage of that pass. Investigate the assigned deep dives in greater detail; with one reviewer, complete all three role areas.
 
 | ID | Review dimension | Expected investigation |
 | --- | --- | --- |
@@ -197,12 +235,12 @@ Do not label a dimension COMPLETE merely because files were opened or no defect 
 - For each finding, provide a unique ID (e.g. `IP-06C-R01-A-F001`), relevant criterion or invariant, dimension, file and line/symbol references, triggering conditions, evidence, issue description, impact, and recommended remediation. Provide a reproduction or explain the code reasoning where a reproduction is impractical.
 - Reference historical finding IDs when relevant. Explain and provide concrete new evidence when reopening a resolved or rejected finding.
 - Record uncertainty and verification limitations honestly. Do not assert a defect solely from an unsupported hypothetical scenario.
-- Independently run relevant safe tests and validation commands where necessary; record commands, results and limitations. Do not fabricate results.
+- Independently run relevant safe focused tests and validation commands where necessary; inspect candidate-bound full-suite evidence rather than duplicating an expensive run by default. Record commands, results and limitations. Do not fabricate results.
 - Review only. Do not modify project source, tests, requirements, design, implementation plans, configuration or progress tracking. Do not run destructive commands or make unrelated changes. Write only authorized isolated temporary/test outputs; the orchestration agent captures the report through stdout.
 
 ### 5.5 Reviewer Report Format and Individual Verdict
 
-Each report must contain:
+Each report must contain the following, using compact matrices and concise evidence within the configured report budget:
 
 1. Step/integration ID, round, reviewer ID and role, and snapshot ID.
 2. Scope inventory and relevant files, symbols, dependencies and execution paths.
@@ -215,7 +253,7 @@ Each report must contain:
 9. Optional recommendations, separate from defects.
 10. Final verdict.
 
-Require exactly one explicit verdict on a separate line at the end of the report:
+Require exactly one explicit verdict on a separate line at the end of the report. Do not include progress narration, tool transcripts, raw test output, or repeated summaries:
 
 ```text
 VERDICT: PASS
@@ -233,77 +271,24 @@ Optional enhancements and subjective preferences must not prevent PASS. A review
 
 Use the project-root directory `.reviews/` for all independent review artifacts. Ensure `/.reviews/` is excluded by `.gitignore` (add the rule if necessary before freezing the review inputs), verify the artifacts are actually ignored, and never commit them.
 
-Use the following naming convention, deriving step ID and round dynamically:
+Use the following naming convention, deriving step ID, round, and reviewer ID dynamically:
 
 ```text
 .reviews/<step-id>/round_<NN>_snapshot.md
-.reviews/<step-id>/round_<NN>_A_prompt.md
-.reviews/<step-id>/round_<NN>_A_review.md
-.reviews/<step-id>/round_<NN>_A_stderr.log
-.reviews/<step-id>/round_<NN>_A_status.txt
-.reviews/<step-id>/round_<NN>_B_prompt.md
-.reviews/<step-id>/round_<NN>_B_review.md
-.reviews/<step-id>/round_<NN>_B_stderr.log
-.reviews/<step-id>/round_<NN>_B_status.txt
-.reviews/<step-id>/round_<NN>_C_prompt.md
-.reviews/<step-id>/round_<NN>_C_review.md
-.reviews/<step-id>/round_<NN>_C_stderr.log
-.reviews/<step-id>/round_<NN>_C_status.txt
+.reviews/<step-id>/round_<NN>_<ID>_prompt.md
+.reviews/<step-id>/round_<NN>_<ID>_review.md
+.reviews/<step-id>/round_<NN>_<ID>_stderr.log
+.reviews/<step-id>/round_<NN>_<ID>_status.txt
 .reviews/<step-id>/round_<NN>_assessment.md
 ```
 
-Keep snapshot manifests, isolation details and any necessary temporary outputs within the ignored review area or other authorized isolated temporary directories. The snapshot artifact must identify the review inputs, comparison evidence, and round allocation. It must not expose secrets or unnecessary sensitive content.
+For each gate, use the first `REVIEW_AGENT_COUNT` IDs from A, B, C and record their roles in the snapshot manifest.
 
-For each review round:
+Keep snapshot manifests, isolation details and necessary temporary outputs inside the ignored review area or another authorized isolated directory. Identify review inputs, comparison evidence, and round allocation without exposing secrets or unrelated sensitive data.
 
-1. Create the appropriate directory, recover previous execution history, and allocate the next unused round number. Persist this allocation before launching reviewers; a partially launched batch consumes one round.
-2. Record the frozen review input and working tree state as specified in Section 3.2.
-3. Generate and save all three complete prompts. Confirm no existing artifacts will be overwritten.
-4. Prepare reviewer-specific environments and test isolation as needed; verify all reviewers will inspect equivalent review inputs.
-5. Launch all three independent CLI processes concurrently, capture stdout and stderr separately, and record each process ID.
-6. Wait for all three processes and capture each exit status independently. Do not let a failure of one process skip collection of the other two. Handle timeouts and interruptions by ensuring any remaining processes terminate or are safely collected before code is changed.
-7. Read all three complete review reports without truncation. Validate their step ID, round, reviewer ID, snapshot ID, required matrices, and final verdict. A missing, incomplete, malformed, stale or failed report is not a valid PASS.
-8. Compare the post-review working tree and snapshot inputs against the recorded baseline. Investigate unauthorized changes and invalidate affected reviews as specified in Section 3.2.
-9. Consolidate and critically assess all three reports according to Section 7, including useful findings from failed or incomplete invocations where available. Record report validity separately from finding validity.
-10. Save the complete consolidated assessment before making any implementation changes.
+For each round, allocate and persist the next round before launch; freeze and manifest inputs; save one prompt and separate outputs per selected reviewer; launch all selected reviewers in fresh sessions against equivalent isolated inputs; collect every available exit status even if one fails; validate reports and post-review integrity; and save one evidence-based assessment before changing implementation. Never overwrite artifacts or combine reports from different rounds or snapshots. A partial launch consumes the allocated round.
 
-Use inline shell commands equivalent to the following (POSIX-style shell; adapt to the actual environment and isolation strategy). This is an orchestration example, not authorization to create a new orchestration script. `REVIEW_DIR` must be an absolute path, `ROUND` the allocated zero-padded round number, and `ROOT_A`, `ROOT_B`, `ROOT_C` the prepared review working directories. These may refer to the same frozen checkout only when Section 3.2 permits safe shared execution. Paths and inputs must be verified before launch. Do not overwrite artifacts. The example assumes `ROOT_*` and the associated per-reviewer test environment have already been prepared; it does not itself enforce sandboxing or provide timeouts.
-
-```bash
-for reviewer in A B C; do
-  case "$reviewer" in
-    A) review_root="$ROOT_A" ;;
-    B) review_root="$ROOT_B" ;;
-    C) review_root="$ROOT_C" ;;
-  esac
-  prefix="$REVIEW_DIR/round_${ROUND}_${reviewer}"
-  (
-    rc=0
-    (
-      cd "$review_root" &&
-      copilot --allow-all \
-        --model mai-code-2-flash \
-        --reasoning-effort max \
-        -p "$(cat "${prefix}_prompt.md")"
-    ) > "${prefix}_review.md" 2> "${prefix}_stderr.log" || rc=$?
-    printf '%s\n' "$rc" > "${prefix}_status.txt"
-    exit "$rc"
-  ) &
-  case "$reviewer" in
-    A) pid_a=$! ;;
-    B) pid_b=$! ;;
-    C) pid_c=$! ;;
-  esac
-done
-
-# All three have been started. Collect every exit status.
-rc_a=0; wait "$pid_a" || rc_a=$?
-rc_b=0; wait "$pid_b" || rc_b=$?
-rc_c=0; wait "$pid_c" || rc_c=$?
-printf 'A=%s B=%s C=%s\n' "$rc_a" "$rc_b" "$rc_c"
-```
-
-Do not launch an invocation in a way that resumes another session or shares conversation history. Verify actual parallel execution and the locally supported CLI syntax. Do not treat a process exit code of zero as evidence of PASS.
+Do not resume another session or share conversation history. Verify locally supported CLI syntax and actual parallel execution when count is greater than one. Do not treat exit code zero as a PASS verdict.
 
 Preserve all previous prompts, reports, assessments, statuses, manifests and logs. Never overwrite existing artifacts or edit, fabricate or selectively remove content from Copilot's original reports. If a report is invalid, record that in the assessment. Do not edit the report to make it valid.
 
@@ -311,7 +296,7 @@ When resuming an interrupted execution, recover the prior round allocations, sta
 
 ## 7. Consolidated Review Findings Validation and Loop Prevention
 
-Treat all reviewer findings as hypotheses requiring verification, not automatically accepted instructions. Codex acts as the consolidator and implementation agent, not as a fourth independent reviewer. After receiving and collecting all three review results, regardless of verdicts, perform a critical assessment of the entire batch before modifying any implementation.
+Treat all reviewer findings as hypotheses requiring verification, not automatically accepted instructions. Codex acts as the consolidator and implementation agent, not as a fourth independent reviewer. After receiving and collecting all selected review results, regardless of verdicts, perform a critical assessment of the entire batch before modifying any implementation.
 
 ### 7.1 Finding Validation
 
@@ -325,16 +310,16 @@ For every finding from every reviewer:
 - Determine whether the finding is within the current implementation scope.
 - Distinguish genuine defects from misunderstandings, false positives, speculative concerns, subjective preferences and optional enhancements.
 
-Do not spend time reassessing finding severity. All verified in-scope defects must be fixed regardless of reported severity or blocking status, even if only one reviewer reports them. Do not modify code solely because a reviewer reports an issue. Do not dismiss a finding merely because the other two reviewers did not report it or issued PASS.
+Do not spend time reassessing finding severity. All verified in-scope defects must be fixed regardless of reported severity or blocking status, even if only one reviewer reports them. Do not modify code solely because a reviewer reports an issue. Do not dismiss a finding merely because other selected reviewers did not report it or issued PASS.
 
 ### 7.2 Cross-Reviewer Consolidation and Coverage Assessment
 
-- Read and assess all three reports in full; retain the original finding IDs and reviewer attribution.
+- Read and assess all selected reports in full; retain the original finding IDs and reviewer attribution.
 - Combine findings that describe the same underlying defect or root cause into a canonical finding with a stable ID; link every contributing reviewer finding to it. Do not collapse distinct defects merely because they affect the same file or function.
 - Retain unique findings, including those outside a reviewer's primary deep-dive focus.
 - Compare conflicting descriptions, evidence and recommendations against the authoritative requirements, design, actual code and tests. Resolve contradictions on evidence, not reviewer count or perceived authority.
 - Validate each reviewer's scope inventory, acceptance-criteria matrix, and D01–D13 coverage matrix against the actual review scope. Identify omissions, unsupported COMPLETE claims, unjustified NOT_APPLICABLE entries, and unverified mandatory criteria.
-- Create a consolidated coverage matrix showing A/B/C status, evidence references, combined scope gaps, and actions for every applicable dimension. The consolidated matrix does not replace each reviewer's mandatory full coverage.
+- Create a consolidated coverage matrix showing selected-reviewer status, evidence references, combined scope gaps, and actions for every applicable dimension. The consolidated matrix does not replace each reviewer's mandatory full coverage.
 - Identify review blind spots: omitted files, execution paths, requirements, dimensions or cross-component behaviours. Carry these forward as explicit additional verification tasks for the next batch without removing any common review requirements.
 - Assess whether each reviewer actually performed its assigned deep dive, fresh discovery, historical verification, and residual sweep. A report missing a mandatory part is incomplete even if it ends in PASS.
 
@@ -391,7 +376,7 @@ Assess each reviewer's original verdict against its findings, coverage, evidence
 
 Record a separate consolidated decision: `PASS`, `REMEDIATE`, `REVIEW_AGAIN`, or `BLOCKED`.
 
-Consolidated PASS requires all three original reviewers to return justified explicit PASS in the same valid batch against the same frozen implementation, complete applicable review coverage for every reviewer, sufficient acceptance-criteria evidence, all quality gates satisfied, no unresolved verified in-scope defects, and no unresolved material contradictions or blockers. Codex cannot manufacture a PASS by rejecting another agent's FAIL.
+Consolidated PASS requires all selected original reviewers to return justified explicit PASS in the same valid batch against the same frozen implementation, complete applicable review coverage for every reviewer, sufficient acceptance-criteria evidence, all quality gates satisfied, no unresolved verified in-scope defects, and no unresolved material contradictions or blockers. Codex cannot manufacture a PASS by rejecting another agent's FAIL.
 
 ### 7.6 Loop Detection and Prevention
 
@@ -415,7 +400,7 @@ If a potential loop is detected:
 4. Determine whether the cause is ineffective remediation, reviewer misunderstanding, ambiguous requirements, conflicting design constraints, inconsistent review criteria, or insufficient review coverage.
 5. Develop a materially different remediation approach if a genuine defect remains; add targeted regression tests where appropriate.
 6. If the reviewer is incorrect, preserve concrete counter-evidence for independent re-evaluation in the next batch.
-7. If coverage is the problem, identify omitted files, call paths, dimensions, invariants or tests; add specific review obligations for the appropriate deep dive while retaining full-step coverage for all three agents. Do not reveal one reviewer's current-round findings to another reviewer.
+7. If coverage is the problem, identify omitted files, call paths, dimensions, invariants or tests; add specific review obligations for the appropriate deep dive while retaining full-step coverage for all selected reviewers. Do not reveal one reviewer's current-round findings to another reviewer.
 
 If the same underlying issue persists across three consecutive review rounds without meaningful progress, stop repeating equivalent remediation attempts and perform explicit root-cause analysis. Investigate earlier if a potential loop is already apparent. Do not treat a series of distinct, verified pre-existing defects as repeated occurrences of the same defect.
 
@@ -431,7 +416,7 @@ Save each round's assessment before any remediation to:
 
 Include:
 
-- Step/integration ID, round, snapshot identity and artifact paths for all three reviewers.
+- Step/integration ID, round, snapshot identity and artifact paths for all selected reviewers.
 - Individual CLI exit statuses, report validity, original verdicts and assessment of verdict validity.
 - Individual and consolidated coverage and acceptance-criteria assessment, including blind spots and evidence gaps.
 - Canonical finding register with all original reviewer finding IDs, finding-by-finding validation, classifications, origin, evidence, rationale and proposed actions.
@@ -444,7 +429,7 @@ Never modify original Copilot reports to reflect the consolidated assessment.
 
 ## 8. Mandatory Defect Resolution Policy
 
-Applies to all implementation steps, self-reviews, parallel independent review rounds and integration reviews.
+Applies to all implementation steps, self-reviews, independent review batches and integration reviews.
 
 - Fix every verified in-scope defect regardless of severity or reviewer count; do not defer genuine defects as technical debt to obtain PASS.
 - Address root causes rather than superficial symptoms. Consolidate duplicate defects and design one coherent batch of fixes instead of applying each reviewer's recommendations separately.
@@ -455,40 +440,40 @@ Applies to all implementation steps, self-reviews, parallel independent review r
 
 Correctness and verification evidence take priority over severity classification, reviewer agreement, and minimizing the number of rounds.
 
-## 9. Parallel Review–Assess–Fix–Review Loop
+## 9. Review–Assess–Fix–Review Loop
 
 For every target step, repeat the following cycle within MAX_REVIEW_ROUNDS:
 
 1. Complete implementation/self-review and required testing.
-2. Freeze the review input, allocate the next round, and generate three step-specific prompts.
-3. Launch Reviewers A, B and C concurrently in independent fresh sessions.
-4. Collect all three results and verify snapshot integrity. Do not modify implementation files before all reviewers terminate.
+2. Freeze the review input, allocate the next round, and generate step-specific prompts for all selected reviewers.
+3. Launch the configured reviewers concurrently in independent fresh sessions.
+4. Collect all selected results and verify snapshot integrity. Do not modify implementation files before all reviewers terminate.
 5. Consolidate, deduplicate, validate and historically compare all findings; assess individual coverage, acceptance criteria, and verdicts. Save the assessment.
 6. Follow the consolidated decision below.
 
 ### PASS
 
-- Confirm all three reviewers issued justified PASS in the same valid round and Section 10 is satisfied.
+- Confirm all selected reviewers issued justified PASS in the same valid round and Section 10 is satisfied.
 - Confirm all mandatory criteria and coverage are verified, no genuine in-scope defect remains, and no unresolved material contradictions or remediation loops remain.
 - Update existing progress tracking and proceed automatically to the next target step.
 
-If assessment identifies a genuine defect despite three PASS verdicts, do not proceed. Fix it and request a new complete review batch.
+If assessment identifies a genuine defect despite PASS verdicts from every selected reviewer, do not proceed. Fix it and request a new complete review batch.
 
 ### REMEDIATE
 
-- Validate, consolidate and deduplicate all findings from all three reviewers before changing implementation.
+- Validate, consolidate and deduplicate all findings from all selected reviewers before changing implementation.
 - Remediate every verified in-scope defect in one coherent batch, checking conflicts and addressing shared root causes. Avoid unrelated refactoring or unnecessary changes for invalid, duplicate, resolved or out-of-scope findings.
 - Perform thorough self-review, targeted verification of previous findings, impact analysis, and relevant tests and validation checks. Verify remediation has not reintroduced resolved defects.
-- Freeze the new implementation state and generate three new prompts. Include historical reports, remediation evidence, disputed findings and specific coverage obligations for the appropriate phase of the next review.
-- Run another complete parallel batch with fresh full-step discovery and historical/regression verification; never replace the full review with a patch-only review.
+- Freeze the new implementation state and generate new prompts for all selected reviewers. Include historical reports, remediation evidence, disputed findings and specific coverage obligations for the appropriate phase of the next review.
+- Run another complete batch with fresh full-step discovery and historical/regression verification; never replace the full review with a patch-only review.
 
 ### REVIEW_AGAIN
 
-Use when a valid unanimous PASS has not been obtained but no verified defect currently requires a code change (e.g. all reported defects were invalid, a verdict was unjustified, a report was incomplete, or a retryable invocation failed).
+Use when a valid PASS from every selected reviewer has not been obtained but no verified defect currently requires a code change (e.g. all reported defects were invalid, a verdict was unjustified, a report was incomplete, or a retryable invocation failed).
 
 - Do not make unnecessary code changes.
 - Preserve counter-evidence and identify the missing verification or execution failure.
-- If safe and meaningful, retry with a new round of all three reviewers against the frozen current implementation, keeping the previous artifacts and consumed count.
+- If safe and meaningful, retry with a new round of all selected reviewers against the frozen current implementation, keeping the previous artifacts and consumed count.
 - A previous PASS cannot be carried forward to combine with a later PASS from another batch, even if the code is unchanged.
 
 ### BLOCKED
@@ -500,7 +485,7 @@ Use when a valid unanimous PASS has not been obtained but no verified defect cur
 
 Count all allocated review batches, including failed invocations, BLOCKED results, interrupted batches and independent re-evaluations, toward MAX_REVIEW_ROUNDS. The cap applies per target step and independently to the combined integration gate. No extra uncounted reviewer invocations may be used to circumvent the cap.
 
-If the maximum is reached without a justified unanimous PASS, stop and report unresolved findings, coverage gaps, verdicts and blockers. Never treat CLI errors, timeouts, incomplete reports, missing verdicts or successful process exit codes as evidence of PASS.
+If the maximum is reached without a justified PASS from every selected reviewer, stop and report unresolved findings, coverage gaps, verdicts and blockers. Never treat CLI errors, timeouts, incomplete reports, missing verdicts or successful process exit codes as evidence of PASS.
 
 ## 10. Quality Gate
 
@@ -509,16 +494,16 @@ Do not proceed to the next target step unless:
 - Implementation and self-review are complete.
 - Relevant tests and validation checks pass.
 - Every mandatory acceptance criterion is satisfied with sufficient verification evidence.
-- All three independent reviewers examined the same frozen implementation in the latest valid batch.
-- All three reviewers completed all applicable review dimensions and their required deep dives; their acceptance-criteria and coverage matrices are supported by concrete evidence.
-- All review findings from all three agents have been critically assessed, consolidated and recorded.
+- Exactly `REVIEW_AGENT_COUNT` independent reviewers examined the same frozen implementation in the latest valid batch.
+- Every selected reviewer completed all applicable review dimensions and their required deep dives; their acceptance-criteria and coverage matrices are supported by concrete evidence.
+- All review findings from all selected reviewers have been critically assessed, consolidated and recorded.
 - All verified in-scope defects have been resolved regardless of severity; no unresolved material contradictions or remediation loops remain.
-- All three original independent reports explicitly return justified `VERDICT: PASS` in that same batch, with no incomplete or invalid mandatory verification.
+- All selected original independent reports explicitly return justified `VERDICT: PASS` in that same batch, with no incomplete or invalid mandatory verification.
 - No unauthorized review-time modifications or subsequent implementation changes invalidate the snapshot or verdicts.
 
-If any implementation change is made after PASS that could invalidate verification, repeat relevant testing and obtain a new valid three-agent unanimous PASS within the existing gate's remaining round budget. Tracking-only updates that do not affect implementation or verification inputs need not trigger a new batch; document why the prior gate remains valid.
+If any implementation change is made after PASS that could invalidate verification, repeat relevant testing and obtain a new valid PASS from every selected reviewer within the existing gate's remaining round budget. Tracking-only updates that do not affect implementation or verification inputs need not trigger a new batch; document why the prior gate remains valid.
 
-Update the existing implementation progress tracking with implementation status, self-review status, test results, individual reviewer verdicts, consolidated decision, review batch count and invocation count, final report paths for A/B/C, final consolidated assessment path, coverage limitations, optional recommendations and out-of-scope defects if any.
+Update the existing implementation progress tracking with implementation status, self-review status, test results, individual reviewer verdicts, consolidated decision, review batch count and invocation count, final report paths for selected reviewer IDs, final consolidated assessment path, coverage limitations, optional recommendations and out-of-scope defects if any.
 
 ## 11. Integration Review
 
@@ -527,10 +512,10 @@ After all TARGET_STEPS individually pass their quality gates, and when TARGET_ST
 1. Perform a combined integration self-review covering all target steps.
 2. Verify cross-step dependencies, interfaces and integration contracts; check inconsistent assumptions between implementations.
 3. Run relevant integration and regression tests and fix all genuine in-scope defects identified during integration self-review.
-4. Generate three integration-specific prompts using the complete combined scope, authoritative requirements/design, cross-step acceptance criteria and individual-step history.
-5. Conduct a three-agent parallel integration review under the same configuration, frozen-snapshot, full-coverage, role-specific deep-dive, independence and report rules.
+4. Generate integration-specific prompts for all selected reviewers using the complete combined scope, authoritative requirements/design, cross-step acceptance criteria and individual-step history.
+5. Conduct an integration review batch at the configured reviewer count under the same configuration, frozen-snapshot, full-coverage, role-specific deep-dive, independence and report rules.
 6. Critically assess and consolidate all integration findings, comparing them against individual-step and integration review history. Apply the same defect validation, origin tracking, loop prevention and mandatory remediation rules.
-7. Repeat the complete parallel review–assess–fix–review cycle until all three integration reviewers provide a justified unanimous PASS in the same valid batch and the applicable quality gate is satisfied, or stop due to a blocker or the round limit.
+7. Repeat the complete review–assess–fix–review cycle until every selected integration reviewer provides a justified PASS in the same valid batch and the applicable quality gate is satisfied, or stop due to a blocker or the round limit.
 
 Allow a maximum of MAX_REVIEW_ROUNDS integration review batches independently of individual-step budgets. Derive the directory dynamically from target step IDs:
 
@@ -538,7 +523,7 @@ Allow a maximum of MAX_REVIEW_ROUNDS integration review batches independently of
 .reviews/<target-step-ids>_integration/
 ```
 
-Use the same artifact naming convention and mandatory Copilot configuration. If integration fixes invalidate previously approved steps, revalidate those affected steps and obtain a fresh three-agent unanimous PASS for each invalidated gate. Do not reset step or integration attempt counters. Obtain a final valid integration PASS against the implementation after any required revalidation changes.
+Use the same artifact naming convention and mandatory Copilot configuration. If integration fixes invalidate previously approved steps, revalidate those affected steps and obtain a fresh PASS from every reviewer selected for each invalidated gate. Do not reset step or integration attempt counters. Obtain a final valid integration PASS against the implementation after any required revalidation changes.
 
 If TARGET_STEPS contains only one step, no separate combined integration review is required, but relevant integration and regression tests must still be performed.
 
@@ -549,10 +534,10 @@ If TARGET_STEPS contains only one step, no separate combined integration review 
 - Never blindly implement reviewer recommendations or change correct implementation solely to satisfy an incorrect finding.
 - Never ignore a genuine in-scope defect based on severity or lack of reviewer agreement; never suppress legitimate findings or fabricate evidence.
 - Never repeatedly apply equivalent fixes without meaningful progress, or alternate between contradictory implementations without resolving their root cause.
-- Prioritize correctness and evidence over agreement between agents. A unanimous PASS and coverage matrices provide review evidence, not proof that the code is defect-free.
+- Prioritize correctness and evidence over agreement between agents. A PASS from every selected reviewer and coverage matrices provide review evidence, not proof that the code is defect-free.
 - Preserve unrelated working tree changes and follow existing project conventions.
 - Do not create additional orchestration scripts, modify AGENTS.md, or create unnecessary tracking documents. Use inline commands, the existing progress tracking, and required ignored review artifacts.
-- Capture and verify relevant working tree and review input state before and after each parallel batch. Prevent or investigate unauthorized modifications, invalidate affected reviews and do not blindly revert user changes.
+- Capture and verify relevant working tree and review input state before and after each review batch. Prevent or investigate unauthorized modifications, invalidate affected reviews and do not blindly revert user changes.
 - Keep reviewers independent and forbid implementation changes until the full review batch finishes and its assessment is saved.
 - Preserve enough execution state in the specified artifacts and existing progress tracking to resume after context compaction or interruption, including execution parameters, current step, gate status, allocated round counts, reviewer roles, snapshot identity, unresolved canonical findings and next action.
 - After context compaction or session interruption, recover the original workflow instructions and execution state from the available conversation and artifacts before continuing. If the original instructions are no longer available, recover them from the saved prompts and assessments to the extent possible; stop if mandatory constraints cannot be reliably recovered. Never infer that a missing report or incomplete batch passed.
@@ -571,7 +556,7 @@ After all TARGET_STEPS and the applicable integration review pass, or execution 
 - Defect origin breakdown: newly discovered pre-existing, remediation-introduced, unresolved, reintroduced and unknown-origin defects, without double-counting duplicate reports as distinct defects.
 - Unique findings and coverage gaps identified by each reviewer; contradictory recommendations, detected loops and how they were resolved.
 - Integration review results and any invalidated/revalidated step gates.
-- Final snapshot, three review report and consolidated assessment artifact paths for each gate.
+- Final snapshot, selected reviewer reports, and consolidated assessment artifact paths for each gate.
 - Optional recommendations, out-of-scope defects, unresolved defects and blockers, if any.
 - Recommended next actions if execution could not complete.
 

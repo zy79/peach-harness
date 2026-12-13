@@ -50,14 +50,15 @@ setting. R19's fresh snapshot local gate passed for the exact five-path
 candidate and 122 contained, hash-matched inputs; the invocation, review,
 assessment, and post-review integrity evidence are recorded above and in the
 round artifacts.
-Preserve the Owner draft
-`docs/PROMPT_METHOD_TEMPLATE` at SHA-256
-`16731546aa8e2dde8798194df97af0cb8804b75a007ce1c5ee3c6fc980dc4206`.
-Do not start standalone C/D reviews or IP-07A. V-11 remains pending; no real
-PEACH product run is evidenced.
-
-The tracked Owner draft `docs/PROMPT_METHOD_TEMPLATE` remains preserved at
-SHA-256 `16731546aa8e2dde8798194df97af0cb8804b75a007ce1c5ee3c6fc980dc4206`.
+The R21 snapshot preserved the Owner draft at SHA-256
+`16731546aa8e2dde8798194df97af0cb8804b75a007ce1c5ee3c6fc980dc4206`. After
+R21, the Owner authorized updating `docs/PROMPT_METHOD_TEMPLATE` with review
+lessons: comprehensive pre-review invariant coverage, token-efficient output,
+and a configurable reviewer count. The updated draft SHA-256 is
+`62a1619cdf35dad2c103407c2f3aa3c1939659858e27f08ffc84a949f4b31d28`; this
+method template does not override `.reviews/WORKFLOW.md` or grant a new review
+invocation. Do not start IP-07A. V-11 remains pending; no real PEACH product
+run is evidenced.
 
 Combined integration R15 is consumed at attempt 15/20. The fresh isolated
 Copilot invocation exited 0 and returned two valid, in-scope findings:
@@ -243,12 +244,13 @@ held until C has a justified PASS and carry R28-F01 to D. Integration R02
 remains after the required C and D passes. The Owner's combined C/D/E
 integration authorization remains active; do not start IP-07A.
 
-The Owner directed that the concurrent edit to tracked `docs/PROMPT_METHOD_TEMPLATE`
-be preserved as a workflow draft. Its proposed three-reviewer/MAX10 procedure
-is not authoritative for this task and does not change `.reviews/WORKFLOW.md`,
-the authorized C 40-round limit, or integration 20-round limit. Explicitly
-classify the draft in the integration candidate manifest without modifying or
-silently applying it. V-11 remains pending and no PEACH product run is evidenced.
+The Owner initially directed that the concurrent edit to tracked
+`docs/PROMPT_METHOD_TEMPLATE` be preserved as a workflow draft. This
+preservation-only direction was superseded by the later explicit request to
+incorporate review lessons and make reviewer count configurable. The revised
+prompt remains methodology guidance and does not change `.reviews/WORKFLOW.md`,
+previously authorized C/D/integration attempt limits, or any consumed review
+count. V-11 remains pending and no PEACH product run is evidenced.
 
 ## Prior individual implementation gate: IP-06E R22
 
